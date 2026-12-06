@@ -1,3 +1,5 @@
 allowBuilds:
   '@prisma/engines': false
+  '@scarf/scarf': set this to true or false
+  argon2: set this to true or false
   prisma: false
