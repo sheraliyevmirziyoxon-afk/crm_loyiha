@@ -7,6 +7,9 @@ import { CentersModule } from './modules/centers/centers.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { BranchesModule } from './modules/branches/branches.module.js';
 import { CreatorsModule } from './modules/creators/creators.module.js';
+import { RoomsModule } from './modules/rooms/rooms.module.js';
+import { CoursesModule } from './modules/courses/courses.module.js';
+import { StaffModule } from './modules/staff/staff.module.js';
 
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
@@ -22,6 +25,9 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     CentersModule,
     CreatorsModule,
     BranchesModule,
+    RoomsModule,
+    CoursesModule,
+    StaffModule,
     
   ],
 

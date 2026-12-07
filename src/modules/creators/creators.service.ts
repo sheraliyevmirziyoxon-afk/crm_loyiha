@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { CreateCreatorDto } from './dto/create-creator.dto.js';
 import { UpdateCreatorDto } from './dto/update-creator.dto.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
@@ -9,6 +9,18 @@ export class CreatorsService {
     constructor(private prisma: PrismaService) { }
 
     async createCreator(payload: CreateCreatorDto, centerId: number) {
+        const exists = await this.prisma.creators.findUnique({
+            where: { center_id: centerId },
+        });
+        if (exists) {
+            throw new ConflictException('Creator already exists for this center');
+        }
+        const center = await this.prisma.centers.findUnique({
+            where: { id: centerId },
+        });
+        if (!center) {
+            throw new NotFoundException('Center not found');
+        }
         const hashedPassword = await argon.hash(payload.password)
         await this.prisma.creators.create({
             data: {
@@ -31,10 +43,10 @@ export class CreatorsService {
                 id: true,
                 fullname: true,
                 phone: true,
-                center:{
-                    select:{
-                        id:true,
-                        name:true
+                center: {
+                    select: {
+                        id: true,
+                        name: true
                     }
                 },
                 created_at: true,
@@ -51,15 +63,73 @@ export class CreatorsService {
     }
 
 
+
+    async update(centerId: number, payload: UpdateCreatorDto) {
+
+        const creator = await this.prisma.creators.findUnique({
+            where:{
+                center_id: centerId
+            }
+        });
+
+        if (!creator) {
+            throw new NotFoundException('Creator not found');
+        }
+
+        const center = await this.prisma.centers.findUnique({
+            where: { id: centerId },
+        }); 
+
+        if (!center) {
+            throw new NotFoundException('Center not found');
+        }
+
+        const hashPassword = payload.password ? await argon.hash(payload.password) : creator.password;
+
+        await this.prisma.creators.update({
+            where: {
+                center_id: centerId
+            },
+            data: {
+                ...payload,
+                password: hashPassword,
+            },
+        });
+
+        return {
+            success: true,
+            message: `This action updates a ${centerId} creator`
+        }
+    }
+
+
+    async delete(centerId: number) {
+
+        const existCreator = await this.prisma.creators.findUnique({
+                    where: {
+                        id: centerId
+                    }
+                })
+        
+                if (!existCreator) {
+                    throw new NotFoundException("Creator not found")
+                }
+                await this.prisma.creators.update({
+                    data: {
+                        status: "inactive"
+                    },
+                    where: {
+                        id: centerId
+                    }
+                })
+
+        return {
+            success:true,
+            message:`Creator deleted`
+        } 
+    }
+
     async findOne(id: number) {
         return `This action returns a #${id} creator`;
-    }
-
-    async update(id: number, updateCreatorDto: UpdateCreatorDto) {
-        return `This action updates a #${id} creator`;
-    }
-
-    async remove(id: number) {
-        return `This action removes a #${id} creator`;
     }
 }

@@ -7,7 +7,7 @@ export class RoleGuard implements CanActivate{
     async canActivate(context: ExecutionContext): Promise<boolean>{
         const req = context.switchToHttp().getRequest()
 
-        let roles = this.reflector.get("roles",context.getHandler)
+        let roles = this.reflector.get("roles",context.getHandler())
 
         if(!roles){
             return true

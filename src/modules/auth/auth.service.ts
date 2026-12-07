@@ -31,33 +31,35 @@ export class AuthService {
         return {
             success: true,
             message: "You are login",
+            role:existStaff.role,
             accessToken: this.jwtSercice.sign(existStaff, { secret: process.env.SECRETKEY })
 
         }
     }
 
-    // async loginCreator(payload: LoginDto) {
-    //     const { phone, password } = payload
+    async loginCreator(payload: LoginDto) {
+        const { phone, password } = payload
 
-    //     let existCreator = await this.prisma.centers.findFirst({
-    //         where: {
-    //             phone: phone
-    //         }
-    //     })
+        let existCreator = await this.prisma.creators.findFirst({
+            where: {
+                phone: phone
+            }
+        })
 
-    //     if (!existCreator) {
-    //         throw new NotFoundException("Creator not found with this phone or password")
-    //     }
+        if (!existCreator) {
+            throw new NotFoundException("Creator not found with this phone or password")
+        }
 
-    //     if (!await argon.verify(existCreator.password, password)) {
-    //         throw new NotFoundException("Creator not found with this phone or password")
-    //     }
+        if (!await argon.verify(existCreator.password, password)) {
+            throw new NotFoundException("Creator not found with this phone or password")
+        }
 
-    //     return {
-    //         success: true,
-    //         message: "You are login",
-    //         accessToken: this.jwtSercice.sign(existCreator, { secret: process.env.SECRETKEY })
+        return {
+            success: true,
+            message: "You are login",
+            role:existCreator.role,
+            accessToken: this.jwtSercice.sign(existCreator, { secret: process.env.SECRETKEY })
 
-    //     }
-    // }
+        }
+    }
 }
