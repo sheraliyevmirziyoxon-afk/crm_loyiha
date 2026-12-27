@@ -6,8 +6,8 @@ import { PrismaService } from '../../core/database/prisma.service.js';
 @Injectable()
 export class RoomsService {
     constructor(private prisma: PrismaService) { }
-    async create(payload: CreateRoomDto, branchId: number, user: { branch_id: number, center_id: number }) {
 
+    async create(payload: CreateRoomDto, branchId: number, user: { branch_id: number, center_id: number }) {
         if (user.branch_id && user.branch_id !== branchId) {
             throw new ForbiddenException("You are not authorized to create a room in this branch")
         } else {
@@ -97,15 +97,107 @@ export class RoomsService {
         }
     }
 
+    async update(id: number, branchId: number, payload: UpdateRoomDto, user: { branch_id: number, center_id: number }) {
+        if (user.branch_id && user.branch_id !== branchId) {
+            throw new ForbiddenException("You are not authorized to update a room in this branch")
+        } else {
+            const branch = await this.prisma.branches.findFirst({
+                where: {
+                    id: branchId,
+                    center_id: user.center_id
+                }
+            })
+            if (!branch) {
+                throw new ForbiddenException("You are not authorized to update a room in this branch")
+            }
+        }
+
+        const room = await this.prisma.rooms.findFirst({
+            where: {
+                id: id,
+                branch_id: branchId
+            }
+        })
+
+        if (!room) {
+            throw new NotFoundException("Room not found")
+        }
+
+        const existRoom = await this.prisma.rooms.findFirst({
+            where: {
+                branch_id: branchId,
+                name: payload.name,
+                NOT: {
+                    id: id
+                }
+            }
+        })
+
+        if (existRoom) {
+            throw new ConflictException("Room already exist with this name")
+        }
+
+        await this.prisma.rooms.update({
+            where: {
+                id: id
+            },
+            data: {
+                ...payload
+            }
+        })
+
+        return {
+            success: true,
+            message: 'This action updates a room'
+        }
+    }
+    
+    async remove(id: number, branchId: number, user: { branch_id: number, center_id: number }) {
+    if (user.branch_id && user.branch_id !== branchId) {
+        throw new ForbiddenException("You are not authorized to delete a room in this branch")
+    } else {
+        const branch = await this.prisma.branches.findFirst({
+            where: {
+                id: branchId,
+                center_id: user.center_id
+            }
+        })
+        if (!branch) {
+            throw new ForbiddenException("You are not authorized to delete a room in this branch")
+        }
+    }
+
+    const room = await this.prisma.rooms.findFirst({
+        where: {
+            id: id,
+            branch_id: branchId
+        }
+    })
+
+    if (!room) {
+        throw new NotFoundException("Room not found")
+    }
+
+    await this.prisma.rooms.update({
+        where: {
+            id: id
+        },
+        data: {
+            status: 'inactive'
+        }
+    })
+
+    return {
+        success: true,
+        message: 'Room successfully deleted'
+    }
+}
+
+
+
     findOne(id: number) {
         return `This action returns a #${id} room`;
     }
 
-    update(id: number, updateRoomDto: UpdateRoomDto) {
-        return `This action updates a #${id} room`;
-    }
 
-    remove(id: number) {
-        return `This action removes a #${id} room`;
-    }
 }

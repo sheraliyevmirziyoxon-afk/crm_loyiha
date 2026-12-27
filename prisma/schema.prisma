@@ -63,7 +63,8 @@ model Creators {
     created_at DateTime @default(now())
     update_at  DateTime @updatedAt
 
-    center Centers @relation(fields: [center_id], references: [id])
+    center   Centers    @relation(fields: [center_id], references: [id])
+    teachers Teachers[]
 
     @@unique([center_id])
 }
@@ -71,8 +72,8 @@ model Creators {
 model Branches {
     id         Int      @id @default(autoincrement())
     center_id  Int
-    name       String   
-    phone      String   
+    name       String
+    phone      String
     adress     String
     status     Status   @default(active)
     created_at DateTime @default(now())
@@ -84,13 +85,14 @@ model Branches {
     teachers Teachers[]
     students Students[]
     staffs   Staff[]
+    groups   Groups[]
 
     @@unique([center_id, name])
-    @@unique([name,phone])
+    @@unique([name, phone])
 }
 
 model Staff {
-    id         Int       @id @default(autoincrement())
+    id         Int      @id @default(autoincrement())
     branch_id  Int?
     fullname   String
     role       Roles
@@ -99,11 +101,13 @@ model Staff {
     birthdate  DateTime
     photo      String?
     password   String
-    status     Status    @default(active)
-    created_at DateTime  @default(now())
-    update_at  DateTime  @updatedAt
+    status     Status   @default(active)
+    created_at DateTime @default(now())
+    update_at  DateTime @updatedAt
 
-    branch     Branches? @relation(fields: [branch_id], references: [id])
+    branch  Branches? @relation(fields: [branch_id], references: [id])
+    groups  Groups[]
+    courses Courses[]
 
     @@unique([branch_id, phone])
 }
@@ -126,6 +130,7 @@ model Rooms {
 model Courses {
     id             Int      @id @default(autoincrement())
     branch_id      Int
+    created_by     Int
     name           String
     duration_hours Int
     duration_month Int
@@ -136,24 +141,29 @@ model Courses {
     update_at      DateTime @updatedAt
 
     branch Branches @relation(fields: [branch_id], references: [id])
+    staff  Staff    @relation(fields: [created_by], references: [id])
     groups Groups[]
 
     @@unique([branch_id, id])
 }
 
 model Teachers {
-    id            Int             @id @default(autoincrement())
-    branch_id     Int
-    phone         String          @unique
-    email         String          @unique
-    birthdata     DateTime
-    gender        Gender
-    photo         String?
-    password      String
-    status        Status          @default(active)
-    created_at    DateTime        @default(now())
-    update_at     DateTime        @updatedAt
+    id         Int      @id @default(autoincrement())
+    branch_id  Int
+    created_by Int
+    phone      String   @unique
+    email      String   @unique
+    fullname   String
+    birthdata  DateTime
+    gender     Gender
+    photo      String?
+    password   String
+    status     Status   @default(active)
+    created_at DateTime @default(now())
+    update_at  DateTime @updatedAt
+
     branch        Branches        @relation(fields: [branch_id], references: [id])
+    staff         Creators        @relation(fields: [created_by], references: [id])
     teachersGroup TeachersGroup[]
 
     @@unique([branch_id, phone])
@@ -162,6 +172,7 @@ model Teachers {
 model Groups {
     id         Int        @id @default(autoincrement())
     branch_id  Int
+    created_by Int
     name       String
     course_id  Int
     room_id    Int
@@ -173,6 +184,8 @@ model Groups {
     update_at  DateTime   @updatedAt
 
     courses        Courses         @relation(fields: [course_id], references: [id])
+    branch         Branches        @relation(fields: [branch_id], references: [id])
+    staff          Staff           @relation(fields: [created_by], references: [id])
     rooms          Rooms           @relation(fields: [room_id], references: [id])
     teachersGroups TeachersGroup[]
     groupStudents  GroupStudents[]
@@ -197,6 +210,7 @@ model TeachersGroup {
 model Students {
     id            Int             @id @default(autoincrement())
     branch_id     Int
+    fullname      String
     phone         String          @unique
     email         String          @unique
     birthdata     DateTime

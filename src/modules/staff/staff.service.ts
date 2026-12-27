@@ -3,60 +3,36 @@ import { CreateStaffDto } from './dto/create-staff.dto.js';
 import { UpdateStaffDto } from './dto/update-staff.dto.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import argon from "argon2"
+import e from 'express';
 
 
 @Injectable()
 export class StaffService {
     constructor(private prisma: PrismaService) { }
 
-//    private async checkBranch(user: { branch_id: number; center_id: number }, branchIds: number[]) {
-//     let existCenter: { center_id: number | null } | null = null;
+    private async checkBranch(user: { branch_id: number; center_id: number }, branchId: number) {
+        if (user.center_id) {
+            const existBranch = await this.prisma.branches.findFirst({
+                where: {
+                    center_id: user.center_id,
+                    id: branchId
+                }
+            })
 
-//     if (user.branch_id) {
-//         existCenter = await this.prisma.branches.findFirst({
-//             where: {
-//                 id: user.branch_id,
-//             },
-//             select: {
-//                 center_id: true,
-//             },
-//         });
+            if (!existBranch) {
+                throw new ForbiddenException("You can't add staff to this branch")
+            }
+        } else {
+            if (branchId != user.branch_id) {
+                throw new ForbiddenException("You can't add staff to this branch")
+            }
+        }
+    }
 
-//         const allBranches = await this.prisma.branches.findMany({
-//             where: {
-//                 center_id: existCenter?.center_id ?? undefined,
-//             },
-//             select: {
-//                 id: true,
-//             },
-//         });
 
-//         for (let branchId of branchIds) {
-//             if (!allBranches.some((b) => b.id === branchId)) {
-//                 throw new BadRequestException(`You can't add course to this branchId=${branchId}`);
-//             } else {
-//                 const allBranches = await this.prisma.branches.findMany({
-//                     where: {
-//                         center_id: user.center_id,
-//                     },
-//                     select: {
-//                         id: true,
-//                     },
-//                 });
+    async create(payload: CreateStaffDto, fileName:string, user:{ center_id: number, branch_id: number }) {
 
-//                 for (let branchId of branchIds) {
-//                     if (!allBranches.some((b) => b.id === branchId)) {
-//                         throw new BadRequestException(`You can't add course to this branchId=${branchId}`);
-//                     }
-//                 }
-//             }
-//         }
-//     }
-// }
-  
-    async create(payload: CreateStaffDto, user: { center_id: number, branch_id: number }) {
-
-        // await this.checkBranch(user, payload.branch_id)
+        await this.checkBranch(user, payload.branch_id)
 
         const existStaff = await this.prisma.staff.findFirst({
             where: {
@@ -73,6 +49,8 @@ export class StaffService {
         await this.prisma.staff.create({
             data: {
                 ...payload,
+                photo:fileName,
+                birthdate: new Date(payload.birthdate),
                 password: hashPassword,
             }
         })
@@ -84,7 +62,7 @@ export class StaffService {
 
     async findAll(branchId: number, user: { branch_id: number, center_id: number }) {
 
-        // await this.checkBranch(user, branchId)
+        await this.checkBranch(user, branchId)
 
         const staffs = await this.prisma.staff.findMany({
             where: {
@@ -109,15 +87,5 @@ export class StaffService {
         }
     }
 
-    findOne(id: number) {
-        return `This action returns a #${id} staff`;
-    }
-
-    update(id: number, updateStaffDto: UpdateStaffDto) {
-        return `This action updates a #${id} staff`;
-    }
-
-    remove(id: number) {
-        return `This action removes a #${id} staff`;
-    }
+    
 }

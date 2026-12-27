@@ -1,4 +1,4 @@
-import { Controller, Get, Req, Post, Body, Patch, Param, Delete, UseGuards, ParseIntPipe } from '@nestjs/common';
+import { Controller, Get, Req, Post, Body, Patch, Param, Delete, UseGuards, ParseIntPipe, Put } from '@nestjs/common';
 import { RoomsService } from './rooms.service.js';
 import { CreateRoomDto } from './dto/create-room.dto.js';
 import { UpdateRoomDto } from './dto/update-room.dto.js';
@@ -42,18 +42,44 @@ export class RoomsController {
         return this.roomsService.findAll(branchId, req.data);
     }
 
+
+
+    @ApiOperation({
+        summary: `${Roles.admin}, ${Roles.creator}`
+    })
+    @UseGuards(AuthGuard, RoleGuard)
+    @RolesGuard(Roles.admin, Roles.creator)
+    @Put(':branchId/:id')
+    update(
+        @Req() req: AuthRequest,
+        @Param('branchId', ParseIntPipe) branchId: number,
+        @Param('id', ParseIntPipe) id: number,
+        @Body() payload: UpdateRoomDto
+    ) {
+        console.log(req.data)
+        return this.roomsService.update(id, branchId, payload, req.data);
+    }
+
+
+
+    @ApiOperation({
+        summary: `${Roles.admin}, ${Roles.creator}`
+    })
+    @UseGuards(AuthGuard, RoleGuard)
+    @RolesGuard(Roles.admin, Roles.creator)
+    @Delete(':branchId/:id')
+    remove(
+        @Req() req: AuthRequest,
+        @Param('branchId', ParseIntPipe) branchId: number,
+        @Param('id', ParseIntPipe) id: number
+    ) {
+        return this.roomsService.remove(id, branchId, req.data);
+    }
+
     //   @Get(':id')
     //   findOne(@Param('id') id: string) {
     //     return this.roomsService.findOne(+id);
     //   }
 
-    //   @Patch(':id')
-    //   update(@Param('id') id: string, @Body() updateRoomDto: UpdateRoomDto) {
-    //     return this.roomsService.update(+id, updateRoomDto);
-    //   }
 
-    //   @Delete(':id')
-    //   remove(@Param('id') id: string) {
-    //     return this.roomsService.remove(+id);
-    //   }
 }

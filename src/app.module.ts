@@ -10,6 +10,9 @@ import { CreatorsModule } from './modules/creators/creators.module.js';
 import { RoomsModule } from './modules/rooms/rooms.module.js';
 import { CoursesModule } from './modules/courses/courses.module.js';
 import { StaffModule } from './modules/staff/staff.module.js';
+import { ServeStaticModule } from '@nestjs/serve-static';
+import { join } from 'path';
+import { TeachersModule } from './modules/teachers/teachers.module.js';
 
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
@@ -18,6 +21,10 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
   imports: [
     ConfigModule.forRoot({
         isGlobal:true
+    }),
+    ServeStaticModule.forRoot({
+        rootPath:join(process.cwd(), "src", "uploads"),
+        serveRoot:"/uploads"
     }),
     PrismaModule,
     SeederModule,
@@ -28,6 +35,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     RoomsModule,
     CoursesModule,
     StaffModule,
+    TeachersModule,
     
   ],
 

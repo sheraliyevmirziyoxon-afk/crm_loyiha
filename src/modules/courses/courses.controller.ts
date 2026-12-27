@@ -1,17 +1,19 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete, Req, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Body, Patch, Param, Delete, Req, UseGuards, ParseIntPipe, Put } from '@nestjs/common';
 import { CoursesService } from './courses.service.js';
 import { CreateCourseDto } from './dto/create-course.dto.js';
 import { UpdateCourseDto } from './dto/update-course.dto.js';
-import { ApiOperation } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { RolesGuard } from '../../common/decorators/roles.js';
 import { Roles } from '../../generated/prisma/enums.js';
 import { AuthGuard } from '../../common/guards/auth-guards.js';
 import { RoleGuard } from '../../common/guards/role-guards.js';
 type AuthRequest = Request & { data: any };
 
+@ApiBearerAuth()
 @Controller('courses')
 export class CoursesController {
     constructor(private readonly coursesService: CoursesService) { }
+
 
     @ApiOperation({
         summary: `${Roles.admin}, ${Roles.creator}`
@@ -26,28 +28,41 @@ export class CoursesController {
         return this.coursesService.create(payload, req.data);
     }
 
+
+
     @ApiOperation({
         summary: `${Roles.admin}, ${Roles.creator}`
     })
     @UseGuards(AuthGuard, RoleGuard)
     @RolesGuard(Roles.admin, Roles.creator)
-    @Get()
-    async findAll() {
-        return this.coursesService.findAll();
+    @Get(":branchId")
+    async findAll(
+        @Req() req: AuthRequest,
+        @Param('branchId', ParseIntPipe) branchId: number
+    ) {
+        return this.coursesService.findAll(req.data, branchId);
     }
 
-    // @Get(':id')
-    // async findOne(@Param('id') id: string) {
-    //     return this.coursesService.findOne(+id);
+
+    // @Put(':id')
+    // update(
+    //     @Req() req: AuthRequest,
+    //     @Param('id', ParseIntPipe) id: number,
+    //     @Body() payload: UpdateCourseDto
+    // ) {
+    //     return this.coursesService.update(id, payload, req.data);
     // }
 
-    // @Patch(':id')
-    // update(@Param('id') id: string, @Body() updateCourseDto: UpdateCourseDto) {
-    //     return this.coursesService.update(+id, updateCourseDto);
-    // }
+
 
     // @Delete(':id')
-    // remove(@Param('id') id: string) {
-    //     return this.coursesService.remove(+id);
+    // remove(
+    //     @Req() req: AuthRequest,
+    //     @Param('id', ParseIntPipe) id: number,
+    //     @Body('branchIds') branchIds: number[]
+    // ) {
+    //     return this.coursesService.remove(id, branchIds, req.data);
     // }
+
+
 }
