@@ -37,12 +37,12 @@ export class CentersController {
     @Auth(Roles.superadmin)
     @Delete(':centerId')
     remove(@Param('centerId', ParseIntPipe) id: number) {
-        return this.centersService.setStatus(id, 'inactive');
+        return this.centersService.remove(id);
     }
 
     @Auth(Roles.superadmin)
     @Patch(':centerId/restore')
     restore(@Param('centerId', ParseIntPipe) id: number) {
-        return this.centersService.setStatus(id, 'active');
+        return this.centersService.restore(id);
     }
 }

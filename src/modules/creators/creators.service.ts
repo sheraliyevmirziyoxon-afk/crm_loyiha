@@ -1,6 +1,7 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import argon from 'argon2';
 import { ListQueryDto, pageArgs, pageResult, searchWhere } from '../../common/dto/list-query.dto.js';
+import { NOT_DELETED, notFoundMessage, removedMessage, removedStatus, type VisibleStatus } from '../../common/dto/status.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import { CreateCreatorDto } from './dto/create-creator.dto.js';
 import { UpdateCreatorDto } from './dto/update-creator.dto.js';
@@ -29,8 +30,8 @@ export class CreatorsService {
     }
 
     async findOne(centerId: number) {
-        const data = await this.prisma.creators.findUnique({
-            where: { center_id: centerId },
+        const data = await this.prisma.creators.findFirst({
+            where: { center_id: centerId, ...NOT_DELETED },
             select: creatorSelect,
         });
         if (!data) {
@@ -42,16 +43,17 @@ export class CreatorsService {
     async create(centerId: number, payload: CreateCreatorDto) {
         const center = await this.prisma.centers.findFirst({
             where: { id: centerId, status: 'active' },
-            select: { creators: { select: { status: true } } },
+            select: { creators: { where: NOT_DELETED, select: { status: true } } },
         });
         if (!center) {
             throw new NotFoundException('Center not found');
         }
-        if (center.creators) {
+        const [existing] = center.creators;
+        if (existing) {
             throw new ConflictException(
-                center.creators.status === 'active'
+                existing.status === 'active'
                     ? 'Creator already exists for this center'
-                    : 'This center has a deleted creator: restore it and update its data',
+                    : 'This center has an archived creator: restore it or delete it from the archive',
             );
         }
 
@@ -63,24 +65,35 @@ export class CreatorsService {
     }
 
     async update(centerId: number, { password, ...payload }: UpdateCreatorDto) {
-        await this.assertStatus(centerId, 'active');
+        const { id } = await this.getByStatus(centerId, 'active');
         const data = await this.prisma.creators.update({
-            where: { center_id: centerId },
+            where: { id },
             data: { ...payload, ...(password && { password: await argon.hash(password) }) },
             select: creatorSelect,
         });
         return { success: true, message: 'Creator updated', data };
     }
 
-    async setStatus(centerId: number, status: 'active' | 'inactive') {
-        await this.assertStatus(centerId, status === 'active' ? 'inactive' : 'active');
-        await this.prisma.creators.update({ where: { center_id: centerId }, data: { status } });
-        return { success: true, message: status === 'active' ? 'Creator restored' : 'Creator deleted' };
+    async remove(centerId: number) {
+        const creator = await this.getByStatus(centerId);
+        const status = removedStatus(creator.status);
+        await this.prisma.creators.update({ where: { id: creator.id }, data: { status } });
+        return { success: true, message: removedMessage('Creator', status) };
     }
 
-    private async assertStatus(centerId: number, status: 'active' | 'inactive') {
-        if (!await this.prisma.creators.findFirst({ where: { center_id: centerId, status } })) {
-            throw new NotFoundException(status === 'active' ? 'Creator not found' : 'Deleted creator not found');
+    async restore(centerId: number) {
+        const { id } = await this.getByStatus(centerId, 'inactive');
+        await this.prisma.creators.update({ where: { id }, data: { status: 'active' } });
+        return { success: true, message: 'Creator restored' };
+    }
+
+    private async getByStatus(centerId: number, status?: VisibleStatus) {
+        const creator = await this.prisma.creators.findFirst({
+            where: { center_id: centerId, ...(status ? { status } : NOT_DELETED) },
+        });
+        if (!creator) {
+            throw new NotFoundException(notFoundMessage('Creator', status));
         }
+        return creator;
     }
 }

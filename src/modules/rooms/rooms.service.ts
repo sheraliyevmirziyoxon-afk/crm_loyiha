@@ -2,6 +2,7 @@ import { ConflictException, Injectable, NotFoundException } from '@nestjs/common
 import type { AuthUser } from '../../common/auth/auth-user.js';
 import { BranchAccessService, lockBranch } from '../../common/branch-access/branch-access.service.js';
 import { ListQueryDto, pageArgs, pageResult, searchWhere } from '../../common/dto/list-query.dto.js';
+import { NOT_DELETED, notFoundMessage, removedMessage, removedStatus, type VisibleStatus } from '../../common/dto/status.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { CreateRoomDto } from './dto/create-room.dto.js';
@@ -37,7 +38,7 @@ export class RoomsService {
     async findOne(branchId: number, id: number, user: AuthUser) {
         await this.branchAccess.assertBranch(user, branchId);
         const data = await this.prisma.rooms.findFirst({
-            where: { id, branch_id: branchId },
+            where: { id, branch_id: branchId, ...NOT_DELETED },
             select: {
                 ...roomSelect,
                 groups: {
@@ -65,7 +66,7 @@ export class RoomsService {
         await this.branchAccess.assertBranch(user, branchId);
         const data = await this.prisma.$transaction(async (tx) => {
             await lockBranch(tx, branchId);
-            await this.assertStatus(tx, branchId, id, 'active');
+            await this.getByStatus(tx, branchId, id, 'active');
             if (payload.capacity !== undefined) {
                 await this.assertCapacityFits(tx, id, payload.capacity);
             }
@@ -76,28 +77,33 @@ export class RoomsService {
 
     async remove(branchId: number, id: number, user: AuthUser) {
         await this.branchAccess.assertBranch(user, branchId);
-        await this.prisma.$transaction(async (tx) => {
+        const status = await this.prisma.$transaction(async (tx) => {
             await lockBranch(tx, branchId);
-            await this.assertStatus(tx, branchId, id, 'active');
+            const status = removedStatus((await this.getByStatus(tx, branchId, id)).status);
             if (await tx.groups.count({ where: { room_id: id, status: 'active' } })) {
                 throw new ConflictException('Room is used by active groups: move or delete them first');
             }
-            await tx.rooms.update({ where: { id }, data: { status: 'inactive' } });
+            await tx.rooms.update({ where: { id }, data: { status } });
+            return status;
         });
-        return { success: true, message: 'Room deleted' };
+        return { success: true, message: removedMessage('Room', status) };
     }
 
     async restore(branchId: number, id: number, user: AuthUser) {
         await this.branchAccess.assertBranch(user, branchId);
-        await this.assertStatus(this.prisma, branchId, id, 'inactive');
+        await this.getByStatus(this.prisma, branchId, id, 'inactive');
         await this.prisma.rooms.update({ where: { id }, data: { status: 'active' } });
         return { success: true, message: 'Room restored' };
     }
 
-    private async assertStatus(tx: Prisma.TransactionClient, branchId: number, id: number, status: 'active' | 'inactive') {
-        if (!await tx.rooms.findFirst({ where: { id, status, branch_id: branchId } })) {
-            throw new NotFoundException(status === 'active' ? 'Room not found' : 'Deleted room not found');
+    private async getByStatus(tx: Prisma.TransactionClient, branchId: number, id: number, status?: VisibleStatus) {
+        const room = await tx.rooms.findFirst({
+            where: { id, branch_id: branchId, ...(status ? { status } : NOT_DELETED) },
+        });
+        if (!room) {
+            throw new NotFoundException(notFoundMessage('Room', status));
         }
+        return room;
     }
 
     /** Sig'imni xonadagi eng katta guruhdan kichik qilib bo'lmaydi. */

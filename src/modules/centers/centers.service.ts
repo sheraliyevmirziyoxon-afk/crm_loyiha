@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { ListQueryDto, pageArgs, pageResult, searchWhere } from '../../common/dto/list-query.dto.js';
+import { NOT_DELETED, notFoundMessage, removedMessage, removedStatus, type VisibleStatus } from '../../common/dto/status.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import { CreateCenterDto } from './dto/create.dto.js';
 import { UpdateCenterDto } from './dto/update.dto.js';
@@ -10,7 +11,7 @@ const centerSelect = {
     status: true,
     created_at: true,
     updated_at: true,
-    creators: { select: { id: true, fullname: true, phone: true, status: true } },
+    creators: { where: NOT_DELETED, select: { id: true, fullname: true, phone: true, status: true } },
 } as const;
 
 @Injectable()
@@ -23,41 +24,68 @@ export class CentersService {
             this.prisma.centers.findMany({ where, select: centerSelect, ...pageArgs(query) }),
             this.prisma.centers.count({ where }),
         ]);
-        return pageResult(data, total, query);
+        return pageResult(data.map(withCreator), total, query);
     }
 
     async findOne(id: number) {
-        const data = await this.prisma.centers.findUnique({
-            where: { id },
+        const data = await this.prisma.centers.findFirst({
+            where: { id, ...NOT_DELETED },
             select: { ...centerSelect, _count: { select: { branches: { where: { status: 'active' } } } } },
         });
         if (!data) {
             throw new NotFoundException('Center not found');
         }
-        return { success: true, data };
+        return { success: true, data: withCreator(data) };
     }
 
     async create(payload: CreateCenterDto) {
         const data = await this.prisma.centers.create({ data: payload, select: centerSelect });
-        return { success: true, message: 'Center created', data };
+        return { success: true, message: 'Center created', data: withCreator(data) };
     }
 
     async update(id: number, payload: UpdateCenterDto) {
-        await this.assertStatus(id, 'active');
+        await this.getByStatus(id, 'active');
         const data = await this.prisma.centers.update({ where: { id }, data: payload, select: centerSelect });
-        return { success: true, message: 'Center updated', data };
+        return { success: true, message: 'Center updated', data: withCreator(data) };
     }
 
-    /** Markaz o'chirilsa, uning creator va xodimlari tizimga kira olmaydi (AuthGuard). */
-    async setStatus(id: number, status: 'active' | 'inactive') {
-        await this.assertStatus(id, status === 'active' ? 'inactive' : 'active');
-        await this.prisma.centers.update({ where: { id }, data: { status } });
-        return { success: true, message: status === 'active' ? 'Center restored' : 'Center deleted' };
+    /**
+     * Arxivdagi markazning creator va xodimlari tizimga kira olmaydi (AuthGuard).
+     * Butunlay o'chirilsa, ularning telefon va emaili ham bo'shaydi.
+     */
+    async remove(id: number) {
+        const { status: current } = await this.getByStatus(id);
+        const status = removedStatus(current);
+        await this.prisma.$transaction(async (tx) => {
+            await tx.centers.update({ where: { id }, data: { status } });
+            if (status === 'delete') {
+                const inCenter = { where: { branch: { center_id: id } }, data: { status } };
+                await tx.creators.updateMany({ where: { center_id: id }, data: { status } });
+                await tx.staff.updateMany(inCenter);
+                await tx.teachers.updateMany(inCenter);
+                await tx.students.updateMany(inCenter);
+                await tx.branches.updateMany({ where: { center_id: id }, data: { status } });
+            }
+        });
+        return { success: true, message: removedMessage('Center', status) };
     }
 
-    private async assertStatus(id: number, status: 'active' | 'inactive') {
-        if (!await this.prisma.centers.findFirst({ where: { id, status } })) {
-            throw new NotFoundException(status === 'active' ? 'Center not found' : 'Deleted center not found');
+    async restore(id: number) {
+        await this.getByStatus(id, 'inactive');
+        await this.prisma.centers.update({ where: { id }, data: { status: 'active' } });
+        return { success: true, message: 'Center restored' };
+    }
+
+    private async getByStatus(id: number, status?: VisibleStatus) {
+        const center = await this.prisma.centers.findFirst({ where: { id, ...(status ? { status } : NOT_DELETED) } });
+        if (!center) {
+            throw new NotFoundException(notFoundMessage('Center', status));
         }
+        return center;
     }
+}
+
+/** Markazda bitta creator bo'ladi, shuning uchun ro'yxat emas, bitta obyekt qaytariladi. */
+function withCreator<C, T extends { creators: C[] }>({ creators, ...center }: T) {
+    return { ...center, creators: (creators[0] as C | undefined) ?? null };
 }

@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { createdBy, type AuthUser } from '../../common/auth/auth-user.js';
 import { BranchAccessService, lockBranch } from '../../common/branch-access/branch-access.service.js';
 import { BranchListQueryDto, pageArgs, pageResult, searchWhere } from '../../common/dto/list-query.dto.js';
+import { NOT_DELETED, notFoundMessage, removedMessage, removedStatus, type VisibleStatus } from '../../common/dto/status.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import type { Weekdays } from '../../generated/prisma/enums.js';
@@ -78,7 +79,7 @@ export class GroupsService {
     async findOne(id: number, user: AuthUser) {
         const person = { select: { id: true, fullname: true, phone: true, photo: true } };
         const group = await this.prisma.groups.findFirst({
-            where: { id, branch: this.branchAccess.branchWhere(user) },
+            where: { id, ...NOT_DELETED, branch: this.branchAccess.branchWhere(user) },
             select: {
                 ...groupSelect,
                 teachersGroups: { where: ACTIVE, select: { teacher: person } },
@@ -130,7 +131,7 @@ export class GroupsService {
     }
 
     async update(id: number, payload: UpdateGroupDto, user: AuthUser) {
-        const { branch_id } = await this.getByStatus(id, user, 'active');
+        const { branch_id } = await this.getByStatus(this.prisma, id, user, 'active');
         const data = await this.prisma.$transaction(async (tx) => {
             await lockBranch(tx, branch_id);
             const current = await this.loadPlan(tx, id, 'active');
@@ -153,17 +154,19 @@ export class GroupsService {
     }
 
     async remove(id: number, user: AuthUser) {
-        const { branch_id } = await this.getByStatus(id, user, 'active');
-        await this.prisma.$transaction(async (tx) => {
+        const { branch_id } = await this.getByStatus(this.prisma, id, user);
+        const status = await this.prisma.$transaction(async (tx) => {
             await lockBranch(tx, branch_id);
-            await tx.groups.update({ where: { id }, data: { status: 'inactive' } });
+            const status = removedStatus((await this.getByStatus(tx, id, user)).status);
+            await tx.groups.update({ where: { id }, data: { status } });
+            return status;
         });
-        return { success: true, message: 'Group deleted' };
+        return { success: true, message: removedMessage('Group', status) };
     }
 
     /** Guruh o'chirilgan paytda xona yoki o'qituvchi band bo'lib qolgan bo'lishi mumkin, shuning uchun qayta tekshiriladi. */
     async restore(id: number, user: AuthUser) {
-        const { branch_id } = await this.getByStatus(id, user, 'inactive');
+        const { branch_id } = await this.getByStatus(this.prisma, id, user, 'inactive');
         await this.prisma.$transaction(async (tx) => {
             await lockBranch(tx, branch_id);
             await this.assertPlan(tx, await this.loadPlan(tx, id, 'inactive'));
@@ -173,7 +176,7 @@ export class GroupsService {
     }
 
     async addMembers(id: number, members: Members, user: AuthUser) {
-        const { branch_id } = await this.getByStatus(id, user, 'active');
+        const { branch_id } = await this.getByStatus(this.prisma, id, user, 'active');
         await this.prisma.$transaction(async (tx) => {
             await lockBranch(tx, branch_id);
             await this.join(tx, id, branch_id, members);
@@ -182,7 +185,7 @@ export class GroupsService {
     }
 
     async removeTeacher(id: number, teacher_id: number, user: AuthUser) {
-        await this.getByStatus(id, user, 'active');
+        await this.getByStatus(this.prisma, id, user, 'active');
         const { count } = await this.prisma.teachersGroup.updateMany({
             where: { group_id: id, teacher_id, ...ACTIVE },
             data: { status: 'inactive' },
@@ -194,7 +197,7 @@ export class GroupsService {
     }
 
     async removeStudent(id: number, student_id: number, user: AuthUser) {
-        await this.getByStatus(id, user, 'active');
+        await this.getByStatus(this.prisma, id, user, 'active');
         const { count } = await this.prisma.groupStudents.updateMany({
             where: { group_id: id, student_id, ...ACTIVE },
             data: { status: 'inactive' },
@@ -243,18 +246,18 @@ export class GroupsService {
         }
     }
 
-    private async getByStatus(id: number, user: AuthUser, status: 'active' | 'inactive') {
-        const group = await this.prisma.groups.findFirst({
-            where: { id, status, branch: this.branchAccess.branchWhere(user) },
-            select: { branch_id: true },
+    private async getByStatus(tx: Tx, id: number, user: AuthUser, status?: VisibleStatus) {
+        const group = await tx.groups.findFirst({
+            where: { id, ...(status ? { status } : NOT_DELETED), branch: this.branchAccess.branchWhere(user) },
+            select: { branch_id: true, status: true },
         });
         if (!group) {
-            throw new NotFoundException(status === 'active' ? 'Group not found' : 'Deleted group not found');
+            throw new NotFoundException(notFoundMessage('Group', status));
         }
         return group;
     }
 
-    private async loadPlan(tx: Tx, id: number, status: 'active' | 'inactive', branch_id?: number): Promise<GroupPlan> {
+    private async loadPlan(tx: Tx, id: number, status: VisibleStatus, branch_id?: number): Promise<GroupPlan> {
         const group = await tx.groups.findFirst({ where: { id, status, branch_id }, include: withMembers });
         if (!group) {
             throw new NotFoundException(`Group ${id} not found in this branch`);

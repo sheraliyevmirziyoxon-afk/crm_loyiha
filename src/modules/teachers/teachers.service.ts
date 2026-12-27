@@ -3,6 +3,7 @@ import argon from 'argon2';
 import { createdBy, type AuthUser } from '../../common/auth/auth-user.js';
 import { BranchAccessService, lockBranch } from '../../common/branch-access/branch-access.service.js';
 import { BranchListQueryDto, pageArgs, pageResult, searchWhere } from '../../common/dto/list-query.dto.js';
+import { NOT_DELETED, notFoundMessage, removedMessage, removedStatus, type VisibleStatus } from '../../common/dto/status.js';
 import { removePhoto } from '../../common/upload/photo-upload.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { Prisma } from '../../generated/prisma/client.js';
@@ -51,7 +52,7 @@ export class TeachersService {
 
     async findOne(id: number, user: AuthUser) {
         const teacher = await this.prisma.teachers.findFirst({
-            where: { id, branch: this.branchAccess.branchWhere(user) },
+            where: { id, ...NOT_DELETED, branch: this.branchAccess.branchWhere(user) },
             select: {
                 ...teacherSelect,
                 teachersGroup: {
@@ -135,16 +136,18 @@ export class TeachersService {
 
     /** Darslar egasiz qolmasligi uchun faol guruhi bor o'qituvchi o'chirilmaydi. */
     async remove(id: number, user: AuthUser) {
-        const { branch_id } = await this.getByStatus(this.prisma, id, user, 'active');
-        await this.prisma.$transaction(async (tx) => {
+        const { branch_id } = await this.getByStatus(this.prisma, id, user);
+        const status = await this.prisma.$transaction(async (tx) => {
             await lockBranch(tx, branch_id);
+            const status = removedStatus((await this.getByStatus(tx, id, user)).status);
             if (await this.hasActiveGroups(tx, id)) {
                 throw new ConflictException('Teacher has active groups: remove from them first');
             }
             await tx.teachersGroup.updateMany({ where: { teacher_id: id }, data: { status: 'inactive' } });
-            await tx.teachers.update({ where: { id }, data: { status: 'inactive' } });
+            await tx.teachers.update({ where: { id }, data: { status } });
+            return status;
         });
-        return { success: true, message: 'Teacher deleted' };
+        return { success: true, message: removedMessage('Teacher', status) };
     }
 
     async restore(id: number, user: AuthUser) {
@@ -153,12 +156,12 @@ export class TeachersService {
         return { success: true, message: 'Teacher restored' };
     }
 
-    private async getByStatus(tx: Prisma.TransactionClient, id: number, user: AuthUser, status: 'active' | 'inactive') {
+    private async getByStatus(tx: Prisma.TransactionClient, id: number, user: AuthUser, status?: VisibleStatus) {
         const teacher = await tx.teachers.findFirst({
-            where: { id, status, branch: this.branchAccess.branchWhere(user) },
+            where: { id, ...(status ? { status } : NOT_DELETED), branch: this.branchAccess.branchWhere(user) },
         });
         if (!teacher) {
-            throw new NotFoundException(status === 'active' ? 'Teacher not found' : 'Deleted teacher not found');
+            throw new NotFoundException(notFoundMessage('Teacher', status));
         }
         return teacher;
     }

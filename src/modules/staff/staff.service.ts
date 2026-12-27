@@ -3,6 +3,7 @@ import argon from 'argon2';
 import type { AuthUser } from '../../common/auth/auth-user.js';
 import { BranchAccessService } from '../../common/branch-access/branch-access.service.js';
 import { ListQueryDto, pageArgs, pageResult, searchWhere } from '../../common/dto/list-query.dto.js';
+import { NOT_DELETED, notFoundMessage, removedMessage, removedStatus, type VisibleStatus } from '../../common/dto/status.js';
 import { removePhoto } from '../../common/upload/photo-upload.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import { CreateStaffDto } from './dto/create-staff.dto.js';
@@ -46,7 +47,7 @@ export class StaffService {
     async findOne(branchId: number, id: number, user: AuthUser) {
         await this.branchAccess.assertBranch(user, branchId);
         const data = await this.prisma.staff.findFirst({
-            where: { id, branch_id: branchId },
+            where: { id, branch_id: branchId, ...NOT_DELETED },
             select: staffSelect,
         });
         if (!data) {
@@ -103,17 +104,26 @@ export class StaffService {
         return { success: true, message: 'Staff updated', data };
     }
 
-    async setStatus(branchId: number, id: number, user: AuthUser, status: 'active' | 'inactive') {
+    async remove(branchId: number, id: number, user: AuthUser) {
         await this.branchAccess.assertBranch(user, branchId);
-        await this.getByStatus(branchId, id, status === 'active' ? 'inactive' : 'active');
+        const status = removedStatus((await this.getByStatus(branchId, id)).status);
         await this.prisma.staff.update({ where: { id }, data: { status } });
-        return { success: true, message: status === 'active' ? 'Staff restored' : 'Staff deleted' };
+        return { success: true, message: removedMessage('Staff', status) };
     }
 
-    private async getByStatus(branchId: number, id: number, status: 'active' | 'inactive') {
-        const staff = await this.prisma.staff.findFirst({ where: { id, status, branch_id: branchId } });
+    async restore(branchId: number, id: number, user: AuthUser) {
+        await this.branchAccess.assertBranch(user, branchId);
+        await this.getByStatus(branchId, id, 'inactive');
+        await this.prisma.staff.update({ where: { id }, data: { status: 'active' } });
+        return { success: true, message: 'Staff restored' };
+    }
+
+    private async getByStatus(branchId: number, id: number, status?: VisibleStatus) {
+        const staff = await this.prisma.staff.findFirst({
+            where: { id, branch_id: branchId, ...(status ? { status } : NOT_DELETED) },
+        });
         if (!staff) {
-            throw new NotFoundException(status === 'active' ? 'Staff not found' : 'Deleted staff not found');
+            throw new NotFoundException(notFoundMessage('Staff', status));
         }
         return staff;
     }

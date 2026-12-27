@@ -28,7 +28,9 @@ Creator `/auth/login/creator`, qolganlar `/auth/login` orqali kiradi.
 
 ## Umumiy qoidalar
 
-- `DELETE` yozuvni o'chirmaydi, `inactive` qiladi. `PATCH .../restore` uni qaytaradi.
+- Birinchi `DELETE` yozuvni arxivga oladi (`inactive`), `PATCH .../restore` uni qaytaradi. Arxiv: `?status=inactive`.
+- Arxivdagi yozuvga yana `DELETE` yuborilsa, u butunlay o'chiriladi (`delete`): API'da ko'rinmaydi va tiklanmaydi, lekin bazada qoladi. Telefoni, emaili va nomi yangi yozuv uchun bo'shaydi.
+- Markaz yoki filial butunlay o'chirilsa, undagi odamlar ham `delete` bo'ladi.
 - Ro'yxatlar: `?page=1&limit=20&search=...&status=active|inactive`. Teachers, students va groups'da `branch_id` ham bor.
 - Hisob, filial yoki markaz o'chirilsa, eski token ham darhol ishlamay qoladi.
 - Guruh saqlanganda xona sig'imi hamda xona, o'qituvchi va talabaning bandligi tekshiriladi.

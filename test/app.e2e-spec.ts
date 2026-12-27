@@ -167,7 +167,6 @@ describe('centers va creators', () => {
         await call('get', `/centers/${centerId}`, superadmin).expect(200);
         await call('patch', `/centers/${centerId}/restore`, superadmin).expect(404);
         await call('delete', `/centers/${centerId}`, superadmin).expect(200);
-        await call('delete', `/centers/${centerId}`, superadmin).expect(404);
         await call('patch', `/centers/${centerId}/restore`, superadmin).expect(200);
     });
 
@@ -417,7 +416,7 @@ describe('groups', () => {
         const groupId = await id(create({ studentIds: students.slice(0, 2) }));
         const data = person(a.branchId, { groupIds: [groupId] });
         await call('post', '/students', a.admin, data).expect(409);
-        expect(await prisma.students.findUnique({ where: { phone: data.phone } })).toBeNull();
+        expect(await prisma.students.findFirst({ where: { phone: data.phone } })).toBeNull();
         await call('post', '/teachers', a.admin, person(a.branchId, { groupIds: `${groupId}` })).expect(201);
         await call('post', '/students', b.admin, person(b.branchId, { groupIds: [groupId] })).expect(404);
     });
@@ -448,6 +447,90 @@ describe('groups', () => {
         await create().expect(201);
         await call('patch', `/groups/${groupId}/restore`, a.admin).expect(409);
         await call('delete', `/teachers/${teacherId}`, a.admin).expect(200);
+    });
+});
+
+describe("arxiv va butunlay o'chirish", () => {
+    /** active -> arxiv -> tiklash -> arxiv -> butunlay o'chirish */
+    async function lifecycle(url: string, token: string) {
+        const archived = await call('delete', url, token).expect(200);
+        expect(archived.body.message).toContain('archive');
+        await call('get', url, token).expect(200);
+        await call('patch', `${url}/restore`, token).expect(200);
+        await call('delete', url, token).expect(200);
+        const deleted = await call('delete', url, token).expect(200);
+        expect(deleted.body.message).toContain('deleted');
+        await call('get', url, token).expect(404);
+        await call('patch', `${url}/restore`, token).expect(404);
+        await call('delete', url, token).expect(404);
+    }
+
+    it.each(['teachers', 'students'])("%s: bazada qoladi, telefon va email bo'shaydi", async (path) => {
+        const data = person(a.branchId);
+        const oldId = await id(call('post', `/${path}`, a.admin, data));
+        await call('delete', `/${path}/${oldId}`, a.admin).expect(200);
+        await call('post', `/${path}`, a.admin, data).expect(409);
+        await call('patch', `/${path}/${oldId}/restore`, a.admin).expect(200);
+        await lifecycle(`/${path}/${oldId}`, a.admin);
+
+        const list = await call('get', `/${path}?status=inactive&limit=100`, a.admin).expect(200);
+        expect(list.body.data.map((item: any) => item.id)).not.toContain(oldId);
+        await call('get', `/${path}?status=delete`, a.admin).expect(400);
+        const saved = await (prisma as any)[path].findUnique({ where: { id: oldId } });
+        expect(saved).toMatchObject({ status: 'delete', phone: data.phone });
+        expect(await id(call('post', `/${path}`, a.admin, data))).not.toBe(oldId);
+    });
+
+    it("xodim, xona, kurs va guruh", async () => {
+        const staff = staffData(a.branchId);
+        const staffId = await id(call('post', '/staff', a.creator, staff));
+        await lifecycle(`/staff/${a.branchId}/${staffId}`, a.creator);
+        await id(call('post', '/staff', a.creator, staff));
+        await login(staff.phone);
+
+        const room = { name: `Room ${++counter}`, capacity: 5 };
+        const course = courseData(a.branchId);
+        const roomId = await id(call('post', `/rooms/${a.branchId}`, a.admin, room));
+        const courseId = await id(call('post', '/courses', a.admin, course));
+        const group = { name: `Group ${++counter}`, room_id: roomId, course_id: courseId, week_days: ['sunday'], start_time: '10:00', start_date: '2090-01-01' };
+        const groupId = await id(call('post', '/groups', a.admin, group));
+        await lifecycle(`/groups/${groupId}`, a.admin);
+        const again = await id(call('post', '/groups', a.admin, group));
+        await call('delete', `/groups/${again}`, a.admin).expect(200);
+        await lifecycle(`/rooms/${a.branchId}/${roomId}`, a.admin);
+        await lifecycle(`/courses/${a.branchId}/${courseId}`, a.admin);
+        await call('patch', `/groups/${again}/restore`, a.admin).expect(404);
+        await id(call('post', `/rooms/${a.branchId}`, a.admin, room));
+        await id(call('post', '/courses', a.admin, course));
+    });
+
+    it("creator o'chirilsa markazga yangisi qo'shiladi", async () => {
+        const c = await makeCenter(superadmin);
+        const creator = { fullname: 'New Creator', phone: c.creatorPhone, password: PASSWORD };
+        await call('delete', `/creators/${c.centerId}`, superadmin).expect(200);
+        await call('post', `/creators/${c.centerId}`, superadmin, creator).expect(409);
+        await call('delete', `/creators/${c.centerId}`, superadmin).expect(200);
+        await call('post', `/creators/${c.centerId}`, superadmin, creator).expect(201);
+        await call('get', '/branches', c.creator).expect(401);
+        const { body } = await call('get', `/centers/${c.centerId}`, superadmin).expect(200);
+        expect(body.data.creators.phone).toBe(c.creatorPhone);
+    });
+
+    it("filial va markaz o'chirilsa odamlarining raqami ham bo'shaydi", async () => {
+        const c = await makeCenter(superadmin);
+        const teacher = person(c.branchId);
+        await id(call('post', '/teachers', c.admin, teacher));
+        await lifecycle(`/branches/${c.branchId}`, c.creator);
+        await call('post', '/teachers', a.admin, { ...teacher, branch_id: a.branchId }).expect(201);
+        await call('post', '/staff', a.creator, { ...c.adminData, branch_id: a.branchId }).expect(201);
+
+        const d = await makeCenter(superadmin);
+        const student = person(d.branchId);
+        await id(call('post', '/students', d.admin, student));
+        await lifecycle(`/centers/${d.centerId}`, superadmin);
+        await call('post', '/students', a.admin, { ...student, branch_id: a.branchId }).expect(201);
+        expect(await prisma.creators.findFirst({ where: { center_id: d.centerId } })).toMatchObject({ status: 'delete' });
+        await call('get', '/branches', b.creator).expect(200);
     });
 });
 

@@ -2,6 +2,7 @@ import { ConflictException, Injectable, NotFoundException } from '@nestjs/common
 import { createdBy, type AuthUser } from '../../common/auth/auth-user.js';
 import { BranchAccessService, lockBranch } from '../../common/branch-access/branch-access.service.js';
 import { ListQueryDto, pageArgs, pageResult, searchWhere } from '../../common/dto/list-query.dto.js';
+import { NOT_DELETED, notFoundMessage, removedMessage, removedStatus, type VisibleStatus } from '../../common/dto/status.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { CreateCourseDto } from './dto/create-course.dto.js';
@@ -44,7 +45,7 @@ export class CoursesService {
     async findOne(branchId: number, id: number, user: AuthUser) {
         await this.branchAccess.assertBranch(user, branchId);
         const data = await this.prisma.courses.findFirst({
-            where: { id, branch_id: branchId },
+            where: { id, branch_id: branchId, ...NOT_DELETED },
             select: {
                 ...courseSelect,
                 groups: { where: { status: 'active' }, select: { id: true, name: true } },
@@ -61,7 +62,7 @@ export class CoursesService {
         await this.branchAccess.assertBranches(user, branchIds);
 
         const existing = await this.prisma.courses.findFirst({
-            where: { name: payload.name, branch_id: { in: branchIds } },
+            where: { name: payload.name, branch_id: { in: branchIds }, ...NOT_DELETED },
         });
         if (existing) {
             throw new ConflictException(`Course already exists with this name in branch ${existing.branch_id}`);
@@ -97,15 +98,16 @@ export class CoursesService {
 
     async remove(branchId: number, id: number, user: AuthUser) {
         await this.branchAccess.assertBranch(user, branchId);
-        await this.prisma.$transaction(async (tx) => {
+        const status = await this.prisma.$transaction(async (tx) => {
             await lockBranch(tx, branchId);
-            await this.getByStatus(tx, branchId, id, 'active');
+            const status = removedStatus((await this.getByStatus(tx, branchId, id)).status);
             if (await this.hasActiveGroups(tx, id)) {
                 throw new ConflictException('Course has active groups: delete them first');
             }
-            await tx.courses.update({ where: { id }, data: { status: 'inactive' } });
+            await tx.courses.update({ where: { id }, data: { status } });
+            return status;
         });
-        return { success: true, message: 'Course deleted' };
+        return { success: true, message: removedMessage('Course', status) };
     }
 
     async restore(branchId: number, id: number, user: AuthUser) {
@@ -115,10 +117,12 @@ export class CoursesService {
         return { success: true, message: 'Course restored' };
     }
 
-    private async getByStatus(tx: Prisma.TransactionClient, branchId: number, id: number, status: 'active' | 'inactive') {
-        const course = await tx.courses.findFirst({ where: { id, status, branch_id: branchId } });
+    private async getByStatus(tx: Prisma.TransactionClient, branchId: number, id: number, status?: VisibleStatus) {
+        const course = await tx.courses.findFirst({
+            where: { id, branch_id: branchId, ...(status ? { status } : NOT_DELETED) },
+        });
         if (!course) {
-            throw new NotFoundException(status === 'active' ? 'Course not found' : 'Deleted course not found');
+            throw new NotFoundException(notFoundMessage('Course', status));
         }
         return course;
     }

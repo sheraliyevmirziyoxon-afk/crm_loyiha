@@ -1,7 +1,8 @@
 generator client {
-  provider     = "prisma-client"
-  output       = "../src/generated/prisma"
-  moduleFormat = "cjs"
+  provider        = "prisma-client"
+  previewFeatures = ["partialIndexes"]
+  output          = "../src/generated/prisma"
+  moduleFormat    = "cjs"
 }
 
 datasource db {
@@ -40,22 +41,23 @@ enum Roles {
 
 model Centers {
   id     Int    @id @default(autoincrement())
-  name   String @unique
+  name   String
   status Status @default(active)
 
   created_at DateTime @default(now())
   updated_at DateTime @updatedAt
 
   branches Branches[]
-  creators Creators?
+  creators Creators[]
 
+  @@unique([name], where: raw("status <> 'delete'"))
   @@map("centers")
 }
 
 model Creators {
   id         Int      @id @default(autoincrement())
   fullname   String
-  phone      String   @unique
+  phone      String
   password   String
   center_id  Int
   role       Roles    @default(creator)
@@ -69,7 +71,8 @@ model Creators {
   teachers Teachers[]
   students Students[]
 
-  @@unique([center_id])
+  @@unique([center_id], where: raw("status <> 'delete'"))
+  @@unique([phone], where: raw("status <> 'delete'"))
 }
 
 model Branches {
@@ -90,8 +93,8 @@ model Branches {
   staffs   Staff[]
   groups   Groups[]
 
-  @@unique([center_id, name])
-  @@unique([name, phone])
+  @@unique([center_id, name], where: raw("status <> 'delete'"))
+  @@unique([name, phone], where: raw("status <> 'delete'"))
 }
 
 model Staff {
@@ -99,7 +102,7 @@ model Staff {
   branch_id  Int?
   fullname   String
   role       Roles
-  phone      String   @unique
+  phone      String
   email      String
   birthdate  DateTime
   photo      String?
@@ -113,6 +116,8 @@ model Staff {
   courses  Courses[]
   teachers Teachers[]
   students Students[]
+
+  @@unique([phone], where: raw("status <> 'delete'"))
 }
 
 model Rooms {
@@ -127,7 +132,7 @@ model Rooms {
   branch Branches @relation(fields: [branch_id], references: [id])
   groups Groups[]
 
-  @@unique([branch_id, name])
+  @@unique([branch_id, name], where: raw("status <> 'delete'"))
 }
 
 model Courses {
@@ -149,7 +154,7 @@ model Courses {
   creator Creators? @relation(fields: [created_by_creator], references: [id])
   groups  Groups[]
 
-  @@unique([branch_id, name])
+  @@unique([branch_id, name], where: raw("status <> 'delete'"))
 }
 
 model Teachers {
@@ -157,8 +162,8 @@ model Teachers {
   branch_id          Int
   created_by         Int?
   created_by_creator Int?
-  phone              String   @unique
-  email              String   @unique
+  phone              String
+  email              String
   fullname           String
   birthdate          DateTime
   gender             Gender
@@ -172,6 +177,9 @@ model Teachers {
   staff         Staff?          @relation(fields: [created_by], references: [id])
   creator       Creators?       @relation(fields: [created_by_creator], references: [id])
   teachersGroup TeachersGroup[]
+
+  @@unique([phone], where: raw("status <> 'delete'"))
+  @@unique([email], where: raw("status <> 'delete'"))
 }
 
 model Groups {
@@ -197,7 +205,7 @@ model Groups {
   teachersGroups TeachersGroup[]
   groupStudents  GroupStudents[]
 
-  @@unique([branch_id, name])
+  @@unique([branch_id, name], where: raw("status <> 'delete'"))
 }
 
 model TeachersGroup {
@@ -220,8 +228,8 @@ model Students {
   created_by         Int?
   created_by_creator Int?
   fullname           String
-  phone              String          @unique
-  email              String          @unique
+  phone              String
+  email              String
   birthdate          DateTime
   gender             Gender
   photo              String?
@@ -233,6 +241,9 @@ model Students {
   staff              Staff?          @relation(fields: [created_by], references: [id])
   creator            Creators?       @relation(fields: [created_by_creator], references: [id])
   groupStudents      GroupStudents[]
+
+  @@unique([phone], where: raw("status <> 'delete'"))
+  @@unique([email], where: raw("status <> 'delete'"))
 }
 
 model GroupStudents {

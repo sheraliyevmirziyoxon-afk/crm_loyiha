@@ -65,7 +65,7 @@ export class StaffController {
         @Param('id', ParseIntPipe) id: number,
         @CurrentUser() user: AuthUser,
     ) {
-        return this.staffService.setStatus(branchId, id, user, 'inactive');
+        return this.staffService.remove(branchId, id, user);
     }
 
     @Auth(Roles.creator)
@@ -75,6 +75,6 @@ export class StaffController {
         @Param('id', ParseIntPipe) id: number,
         @CurrentUser() user: AuthUser,
     ) {
-        return this.staffService.setStatus(branchId, id, user, 'active');
+        return this.staffService.restore(branchId, id, user);
     }
 }

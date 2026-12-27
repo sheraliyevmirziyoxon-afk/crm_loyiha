@@ -2,7 +2,9 @@ import { ConflictException, Injectable, NotFoundException } from '@nestjs/common
 import type { AuthUser } from '../../common/auth/auth-user.js';
 import { lockBranch } from '../../common/branch-access/branch-access.service.js';
 import { ListQueryDto, pageArgs, pageResult, searchWhere } from '../../common/dto/list-query.dto.js';
+import { NOT_DELETED, notFoundMessage, removedMessage, removedStatus, type VisibleStatus } from '../../common/dto/status.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
+import type { Prisma } from '../../generated/prisma/client.js';
 import { CreateBranchDto } from './dto/create-branch.dto.js';
 import { UpdateBranchDto } from './dto/update-branch.dto.js';
 
@@ -37,7 +39,7 @@ export class BranchesService {
     async findOne(id: number, user: AuthUser) {
         const active = { where: { status: 'active' as const } };
         const data = await this.prisma.branches.findFirst({
-            where: { id, center_id: user.center_id! },
+            where: { id, center_id: user.center_id!, ...NOT_DELETED },
             select: {
                 ...branchSelect,
                 _count: {
@@ -61,7 +63,7 @@ export class BranchesService {
     }
 
     async update(id: number, payload: UpdateBranchDto, user: AuthUser) {
-        await this.assertStatus(id, user, 'active');
+        await this.getByStatus(this.prisma, id, user, 'active');
         if (payload.phone) {
             await this.assertPhoneFree(payload.phone, id);
         }
@@ -70,32 +72,43 @@ export class BranchesService {
     }
 
     async remove(id: number, user: AuthUser) {
-        await this.assertStatus(id, user, 'active');
-        await this.prisma.$transaction(async (tx) => {
+        const status = await this.prisma.$transaction(async (tx) => {
             await lockBranch(tx, id);
+            const status = removedStatus((await this.getByStatus(tx, id, user)).status);
             if (await tx.groups.count({ where: { branch_id: id, status: 'active' } })) {
                 throw new ConflictException('Branch has active groups: delete them first');
             }
-            await tx.branches.update({ where: { id }, data: { status: 'inactive' } });
+            await tx.branches.update({ where: { id }, data: { status } });
+            if (status === 'delete') {
+                // Filial endi tiklanmaydi, shuning uchun odamlarining telefon va emaili bo'shatiladi
+                const inBranch = { where: { branch_id: id }, data: { status } };
+                await tx.staff.updateMany(inBranch);
+                await tx.teachers.updateMany(inBranch);
+                await tx.students.updateMany(inBranch);
+            }
+            return status;
         });
-        return { success: true, message: 'Branch deleted' };
+        return { success: true, message: removedMessage('Branch', status) };
     }
 
     async restore(id: number, user: AuthUser) {
-        await this.assertStatus(id, user, 'inactive');
+        await this.getByStatus(this.prisma, id, user, 'inactive');
         await this.prisma.branches.update({ where: { id }, data: { status: 'active' } });
         return { success: true, message: 'Branch restored' };
     }
 
-    private async assertStatus(id: number, user: AuthUser, status: 'active' | 'inactive') {
-        const branch = await this.prisma.branches.findFirst({ where: { id, status, center_id: user.center_id! } });
+    private async getByStatus(tx: Prisma.TransactionClient, id: number, user: AuthUser, status?: VisibleStatus) {
+        const branch = await tx.branches.findFirst({
+            where: { id, center_id: user.center_id!, ...(status ? { status } : NOT_DELETED) },
+        });
         if (!branch) {
-            throw new NotFoundException(status === 'active' ? 'Branch not found' : 'Deleted branch not found');
+            throw new NotFoundException(notFoundMessage('Branch', status));
         }
+        return branch;
     }
 
     private async assertPhoneFree(phone: string, exceptId?: number) {
-        if (await this.prisma.branches.findFirst({ where: { phone, NOT: { id: exceptId } } })) {
+        if (await this.prisma.branches.findFirst({ where: { phone, ...NOT_DELETED, NOT: { id: exceptId } } })) {
             throw new ConflictException('Branch already exists with this phone');
         }
     }

@@ -38,12 +38,12 @@ export class CreatorsController {
     @Auth(Roles.superadmin)
     @Delete(':centerId')
     remove(@Param('centerId', ParseIntPipe) centerId: number) {
-        return this.creatorsService.setStatus(centerId, 'inactive');
+        return this.creatorsService.remove(centerId);
     }
 
     @Auth(Roles.superadmin)
     @Patch(':centerId/restore')
     restore(@Param('centerId', ParseIntPipe) centerId: number) {
-        return this.creatorsService.setStatus(centerId, 'active');
+        return this.creatorsService.restore(centerId);
     }
 }
