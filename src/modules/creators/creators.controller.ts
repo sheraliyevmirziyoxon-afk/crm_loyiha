@@ -1,71 +1,49 @@
-import { Controller, Get, Post, Body, Param, Delete, ParseIntPipe, UseGuards, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import { Auth } from '../../common/decorators/auth.js';
+import { ListQueryDto } from '../../common/dto/list-query.dto.js';
+import { Roles } from '../../generated/prisma/enums.js';
 import { CreatorsService } from './creators.service.js';
 import { CreateCreatorDto } from './dto/create-creator.dto.js';
 import { UpdateCreatorDto } from './dto/update-creator.dto.js';
-import { ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
-import { RolesGuard } from '../../common/decorators/roles.js';
-import { AuthGuard } from '../../common/guards/auth-guards.js';
-import { RoleGuard } from '../../common/guards/role-guards.js';
-import { Roles } from '../../generated/prisma/enums.js';
 
-@ApiBearerAuth()
+/** Har bir markazda bitta creator bor, shu sabab hamma route markaz id'si bilan ishlaydi. */
 @Controller('creators')
 export class CreatorsController {
     constructor(private readonly creatorsService: CreatorsService) { }
 
-    @ApiOperation({
-        summary: `${Roles.superadmin}`
-    })
-    @UseGuards(AuthGuard, RoleGuard)
-    @RolesGuard(Roles.superadmin)
-    @Post(":centerId")
-    create(
-        @Body() createCreatorDto: CreateCreatorDto,
-        @Param("centerId", ParseIntPipe) centerId: number
-    ) {
-        return this.creatorsService.createCreator(createCreatorDto, centerId);
-    }
-
-
-    @ApiOperation({
-        summary: `${Roles.superadmin}`
-    })
-    @UseGuards(AuthGuard, RoleGuard)
-    @RolesGuard(Roles.superadmin)
+    @Auth(Roles.superadmin)
     @Get()
-    findAll() {
-        return this.creatorsService.findAll();
+    findAll(@Query() query: ListQueryDto) {
+        return this.creatorsService.findAll(query);
     }
 
-    
-    @ApiOperation({
-        summary: `${Roles.superadmin}`
-    })
-    @UseGuards(AuthGuard, RoleGuard)
-    @RolesGuard(Roles.superadmin)
+    @Auth(Roles.superadmin)
+    @Get(':centerId')
+    findOne(@Param('centerId', ParseIntPipe) centerId: number) {
+        return this.creatorsService.findOne(centerId);
+    }
+
+    @Auth(Roles.superadmin)
+    @Post(':centerId')
+    create(@Param('centerId', ParseIntPipe) centerId: number, @Body() payload: CreateCreatorDto) {
+        return this.creatorsService.create(centerId, payload);
+    }
+
+    @Auth(Roles.superadmin)
     @Put(':centerId')
-    update(
-        @Param('centerId', ParseIntPipe) centerId: number, 
-        @Body() payload: UpdateCreatorDto
-    ) {
+    update(@Param('centerId', ParseIntPipe) centerId: number, @Body() payload: UpdateCreatorDto) {
         return this.creatorsService.update(centerId, payload);
     }
 
-
-    @ApiOperation({
-        summary: `${Roles.superadmin}`
-    })
-    @UseGuards(AuthGuard, RoleGuard)
-    @RolesGuard(Roles.superadmin)
+    @Auth(Roles.superadmin)
     @Delete(':centerId')
-    put(@Param('centerId', ParseIntPipe) centerId: number) {
-        return this.creatorsService.delete(centerId);
+    remove(@Param('centerId', ParseIntPipe) centerId: number) {
+        return this.creatorsService.setStatus(centerId, 'inactive');
     }
-    
 
-
-    // @Get(':id')
-    // findOne(@Param('id') id: string) {
-    //     return this.creatorsService.findOne(+id);
-    // }
+    @Auth(Roles.superadmin)
+    @Patch(':centerId/restore')
+    restore(@Param('centerId', ParseIntPipe) centerId: number) {
+        return this.creatorsService.setStatus(centerId, 'active');
+    }
 }

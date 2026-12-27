@@ -1,15 +1,14 @@
-import { ApiProperty } from "@nestjs/swagger";
-import { IsNotEmpty, IsPhoneNumber, IsString, MinLength } from "class-validator";
+import { ApiProperty } from '@nestjs/swagger';
+import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
+import { UzPhone } from '../../../common/dto/validators.js';
 
 export class LoginDto {
-
-    @ApiProperty({example:"+998945080049"})
-    @IsPhoneNumber("UZ")
+    @UzPhone()
     phone: string;
 
-    @ApiProperty({example:"mirziyoxon0049"})
+    @ApiProperty()
     @IsString()
     @IsNotEmpty()
-    @MinLength(8)
+    @MaxLength(64)
     password: string;
 }

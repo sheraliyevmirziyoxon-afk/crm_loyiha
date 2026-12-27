@@ -1,37 +1,34 @@
-import { IsDateString, IsEmail, IsEnum, IsNumber, IsPhoneNumber, IsString, MaxLength, MinLength } from "class-validator"
-import { Roles } from "../../../generated/prisma/enums.js"
-import { ApiProperty } from "@nestjs/swagger"
-import { Type } from "class-transformer"
+import { ApiProperty } from '@nestjs/swagger';
+import { IsIn } from 'class-validator';
+import { Birthdate, Email, Id, Password, Text, UzPhone } from '../../../common/dto/validators.js';
+import { Roles } from '../../../generated/prisma/enums.js';
+
+/** superadmin va creator bu yerdan berilmaydi; teacher va student'ning o'z modullari bor. */
+const STAFF_ROLES = [Roles.admin] as const;
 
 export class CreateStaffDto {
-    @ApiProperty()
-    @IsString()
-    fullname: string
+    @Text(100, 3)
+    fullname: string;
 
-    @ApiProperty()
-    @IsEnum(Roles)
-    role: Roles
+    @ApiProperty({ enum: STAFF_ROLES })
+    @IsIn(STAFF_ROLES)
+    role: (typeof STAFF_ROLES)[number];
 
-    @ApiProperty()
-    @IsPhoneNumber("UZ")
-    phone:string
+    @UzPhone()
+    phone: string;
 
-    @ApiProperty()
-    @IsDateString()
-    birthdate:Date
+    @Birthdate()
+    birthdate: string;
 
-    @ApiProperty()
-    @IsEmail()
-    email:string
+    @Email()
+    email: string;
 
-    @ApiProperty()
-    @IsString()
-    @MinLength(6)
-    @MaxLength(20)
-    password:string
+    @Password()
+    password: string;
 
-    @ApiProperty()
-    @Type(() => Number)
-    @IsNumber()
-    branch_id:number
+    @Id()
+    branch_id: number;
+
+    @ApiProperty({ type: 'string', format: 'binary', required: false })
+    photo?: unknown;
 }

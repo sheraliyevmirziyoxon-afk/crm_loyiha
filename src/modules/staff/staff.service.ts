@@ -1,91 +1,120 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import argon from 'argon2';
+import type { AuthUser } from '../../common/auth/auth-user.js';
+import { BranchAccessService } from '../../common/branch-access/branch-access.service.js';
+import { ListQueryDto, pageArgs, pageResult, searchWhere } from '../../common/dto/list-query.dto.js';
+import { removePhoto } from '../../common/upload/photo-upload.js';
+import { PrismaService } from '../../core/database/prisma.service.js';
 import { CreateStaffDto } from './dto/create-staff.dto.js';
 import { UpdateStaffDto } from './dto/update-staff.dto.js';
-import { PrismaService } from '../../core/database/prisma.service.js';
-import argon from "argon2"
-import e from 'express';
 
+const staffSelect = {
+    id: true,
+    fullname: true,
+    role: true,
+    phone: true,
+    email: true,
+    photo: true,
+    birthdate: true,
+    status: true,
+    branch: { select: { id: true, name: true } },
+    created_at: true,
+    updated_at: true,
+} as const;
 
 @Injectable()
 export class StaffService {
-    constructor(private prisma: PrismaService) { }
+    constructor(
+        private prisma: PrismaService,
+        private branchAccess: BranchAccessService,
+    ) { }
 
-    private async checkBranch(user: { branch_id: number; center_id: number }, branchId: number) {
-        if (user.center_id) {
-            const existBranch = await this.prisma.branches.findFirst({
-                where: {
-                    center_id: user.center_id,
-                    id: branchId
-                }
-            })
-
-            if (!existBranch) {
-                throw new ForbiddenException("You can't add staff to this branch")
-            }
-        } else {
-            if (branchId != user.branch_id) {
-                throw new ForbiddenException("You can't add staff to this branch")
-            }
-        }
+    async findAll(branchId: number, query: ListQueryDto, user: AuthUser) {
+        await this.branchAccess.assertBranch(user, branchId);
+        const where = {
+            branch_id: branchId,
+            status: query.status,
+            ...searchWhere(query.search, 'fullname', 'phone', 'email'),
+        };
+        const [data, total] = await Promise.all([
+            this.prisma.staff.findMany({ where, select: staffSelect, ...pageArgs(query) }),
+            this.prisma.staff.count({ where }),
+        ]);
+        return pageResult(data, total, query);
     }
 
-
-    async create(payload: CreateStaffDto, fileName:string, user:{ center_id: number, branch_id: number }) {
-
-        await this.checkBranch(user, payload.branch_id)
-
-        const existStaff = await this.prisma.staff.findFirst({
-            where: {
-                phone: payload.phone,
-                branch_id: payload.branch_id
-            }
-        })
-
-        if (existStaff) {
-            throw new ConflictException("Staff already exist in this branch")
+    async findOne(branchId: number, id: number, user: AuthUser) {
+        await this.branchAccess.assertBranch(user, branchId);
+        const data = await this.prisma.staff.findFirst({
+            where: { id, branch_id: branchId },
+            select: staffSelect,
+        });
+        if (!data) {
+            throw new NotFoundException('Staff not found');
         }
+        return { success: true, data };
+    }
 
-        const hashPassword = await argon.hash(payload.password)
-        await this.prisma.staff.create({
+    async create(payload: CreateStaffDto, user: AuthUser, photo?: string) {
+        await this.branchAccess.assertBranch(user, payload.branch_id);
+        const data = await this.prisma.staff.create({
             data: {
-                ...payload,
-                photo:fileName,
+                fullname: payload.fullname,
+                role: payload.role,
+                phone: payload.phone,
+                email: payload.email,
+                branch_id: payload.branch_id,
                 birthdate: new Date(payload.birthdate),
-                password: hashPassword,
-            }
-        })
-        return {
-            success: true,
-            message: 'This action adds a new staff'
-        }
-    }
-
-    async findAll(branchId: number, user: { branch_id: number, center_id: number }) {
-
-        await this.checkBranch(user, branchId)
-
-        const staffs = await this.prisma.staff.findMany({
-            where: {
-                branch_id: branchId
+                password: await argon.hash(payload.password),
+                photo,
             },
-            select: {
-                id: true,
-                fullname: true,
-                role: true,
-                photo: true,
-                phone: true,
-                email: true,
-                birthdate: true,
-                branch_id: true,
-                created_at: true
-            }
-        })
-        return {
-            success: true,
-            message: `This action returns all staff`,
-            data: staffs
-        }
+            select: staffSelect,
+        });
+        return { success: true, message: 'Staff created', data };
     }
 
-    
+    async update(branchId: number, id: number, payload: UpdateStaffDto, user: AuthUser, photo?: string) {
+        if (user.type === 'staff' && user.id !== id) {
+            throw new ForbiddenException('You can only update your own data');
+        }
+        await this.branchAccess.assertBranch(user, branchId);
+        const staff = await this.getByStatus(branchId, id, 'active');
+        if (payload.branch_id !== undefined) {
+            await this.branchAccess.assertBranch(user, payload.branch_id);
+        }
+
+        const data = await this.prisma.staff.update({
+            where: { id },
+            data: {
+                fullname: payload.fullname,
+                role: payload.role,
+                phone: payload.phone,
+                email: payload.email,
+                branch_id: payload.branch_id,
+                birthdate: payload.birthdate && new Date(payload.birthdate),
+                password: payload.password && await argon.hash(payload.password),
+                photo,
+            },
+            select: staffSelect,
+        });
+        if (photo) {
+            await removePhoto(staff.photo);
+        }
+        return { success: true, message: 'Staff updated', data };
+    }
+
+    async setStatus(branchId: number, id: number, user: AuthUser, status: 'active' | 'inactive') {
+        await this.branchAccess.assertBranch(user, branchId);
+        await this.getByStatus(branchId, id, status === 'active' ? 'inactive' : 'active');
+        await this.prisma.staff.update({ where: { id }, data: { status } });
+        return { success: true, message: status === 'active' ? 'Staff restored' : 'Staff deleted' };
+    }
+
+    private async getByStatus(branchId: number, id: number, status: 'active' | 'inactive') {
+        const staff = await this.prisma.staff.findFirst({ where: { id, status, branch_id: branchId } });
+        if (!staff) {
+            throw new NotFoundException(status === 'active' ? 'Staff not found' : 'Deleted staff not found');
+        }
+        return staff;
+    }
 }

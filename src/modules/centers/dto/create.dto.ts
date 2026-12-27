@@ -1,10 +1,6 @@
-import { ApiProperty } from "@nestjs/swagger";
-import { IsNotEmpty,  IsOptional,  IsString } from "class-validator";
+import { Text } from '../../../common/dto/validators.js';
 
 export class CreateCenterDto {
-  @ApiProperty()
-  @IsString()
-  @IsNotEmpty()
-  name!: string;
-
+    @Text(100, 2)
+    name: string;
 }

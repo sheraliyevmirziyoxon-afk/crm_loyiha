@@ -1,173 +1,129 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { createdBy, type AuthUser } from '../../common/auth/auth-user.js';
+import { BranchAccessService, lockBranch } from '../../common/branch-access/branch-access.service.js';
+import { ListQueryDto, pageArgs, pageResult, searchWhere } from '../../common/dto/list-query.dto.js';
+import { PrismaService } from '../../core/database/prisma.service.js';
+import type { Prisma } from '../../generated/prisma/client.js';
 import { CreateCourseDto } from './dto/create-course.dto.js';
 import { UpdateCourseDto } from './dto/update-course.dto.js';
-import { PrismaService } from '../../core/database/prisma.service.js';
+
+const courseSelect = {
+    id: true,
+    name: true,
+    duration_minutes: true,
+    duration_month: true,
+    price: true,
+    description: true,
+    status: true,
+    branch: { select: { id: true, name: true } },
+    created_at: true,
+    updated_at: true,
+} as const;
 
 @Injectable()
 export class CoursesService {
-    constructor(private prisma: PrismaService) { }
+    constructor(
+        private prisma: PrismaService,
+        private branchAccess: BranchAccessService,
+    ) { }
 
-    private async checkBranchs(user: { branch_id: number, center_id: number }, branchIds: number[]) {
-        if (user.branch_id) {
-            const existBranch = await this.prisma.branches.findFirst({
-                where: {
-                    id: user.branch_id
-                },
-                select: {
-                    center_id: true
-                }
-            })
-
-            const allBranches = await this.prisma.branches.findMany({
-                where: {
-                    center_id: existBranch?.center_id
-                },
-                select: {
-                    id: true
-                }
-            })
-
-            for (let branchId of branchIds) {
-                if (!allBranches.some(b => b.id === branchId)) {
-                    throw new BadRequestException(`You can't add course to this branchId = ${branchId}`)
-                }
-            }
-        } else {
-            const allBranches = await this.prisma.branches.findMany({
-                where: {
-                    center_id: user.center_id,
-                },
-                select: {
-                    id: true,
-                },
-            });
-
-            for (let branchId of branchIds) {
-                if (!allBranches.some((b) => b.id === branchId)) {
-                    throw new BadRequestException(`You can't add course to this branchId=${branchId}`);
-                }
-            }
-        }
-
-
-
-
-
+    async findAll(branchId: number, query: ListQueryDto, user: AuthUser) {
+        await this.branchAccess.assertBranch(user, branchId);
+        const where = {
+            branch_id: branchId,
+            status: query.status,
+            ...searchWhere(query.search, 'name', 'description'),
+        };
+        const [data, total] = await Promise.all([
+            this.prisma.courses.findMany({ where, select: courseSelect, ...pageArgs(query) }),
+            this.prisma.courses.count({ where }),
+        ]);
+        return pageResult(data, total, query);
     }
 
-    private async checkBranch(user: { branch_id: number; center_id: number }, branchId: number) {
-        if (user.center_id) {
-            const existBranch = await this.prisma.branches.findFirst({
-                where: {
-                    center_id: user.center_id,
-                    id: branchId
-                }
-            })
-
-            if (!existBranch) {
-                throw new ForbiddenException("You can't add staff to this branch")
-            }
-        } else {
-            if (branchId != user.branch_id) {
-                throw new ForbiddenException("You can't add staff to this branch")
-            }
-        }
-    }
-
-    async create(payload: CreateCourseDto, user: { id:number, center_id: number, branch_id: number }) {
-
-        await this.checkBranchs(user, payload.branchIds)
-
-        const existCourse = await this.prisma.courses.findFirst({
-            where: {
-                name: payload.name,
-                branch_id: {
-                    in: payload.branchIds
-                }
-                
-            }
-        })
-        if (existCourse) {
-            throw new BadRequestException(`Course already exist with this name in branchId=${existCourse.branch_id}`)
-        }
-
-        for (let branchId of payload.branchIds) {
-            await this.prisma.courses.create({
-                data: {
-                    name: payload.name,
-                    created_by: user.id,
-                    duration_hours: payload.duration_hours,
-                    duration_month: payload.duration_month,
-                    price: payload.price,
-                    description: payload.description,
-                    branch_id: branchId
-                }
-            })
-        }
-
-        return {
-            success: true,
-            message: "Courses created successfully"
-        }
-    }
-
-    async findAll(user: { branch_id: number, center_id: number }, branchId: number) {
-
-        const existBranch = await this.prisma.branches.findFirst({
-            where: {
-                id: branchId
-            }
-        })
-        if (!existBranch) {
-            throw new NotFoundException("Branch not found")
-        }
-
-        await this.checkBranch(user, branchId)
-
-        const courses = await this.prisma.courses.findMany({
-            where: {
-                branch_id: branchId 
-              },
+    async findOne(branchId: number, id: number, user: AuthUser) {
+        await this.branchAccess.assertBranch(user, branchId);
+        const data = await this.prisma.courses.findFirst({
+            where: { id, branch_id: branchId },
             select: {
-                id: true,
-                name: true,
-                duration_hours: true,
-                duration_month: true,
-                price: true,
-                description: true,
-                branch: {
-                    select: {
-                        id: true,
-                        name: true
-                    }
-                },
-                created_at: true
+                ...courseSelect,
+                groups: { where: { status: 'active' }, select: { id: true, name: true } },
             },
-            orderBy: {
-                created_at: 'desc'
-            }
-        })
+        });
+        if (!data) {
+            throw new NotFoundException('Course not found');
+        }
+        return { success: true, data };
+    }
 
-        return {
-            success: true,
-            data: courses
+    /** Kurs har bir filialda alohida yozuv bo'ladi: yo hammasida yaratiladi, yo hech birida. */
+    async create({ branchIds, ...payload }: CreateCourseDto, user: AuthUser) {
+        await this.branchAccess.assertBranches(user, branchIds);
+
+        const existing = await this.prisma.courses.findFirst({
+            where: { name: payload.name, branch_id: { in: branchIds } },
+        });
+        if (existing) {
+            throw new ConflictException(`Course already exists with this name in branch ${existing.branch_id}`);
         }
 
+        const data = await this.prisma.$transaction(
+            branchIds.map((branch_id) =>
+                this.prisma.courses.create({
+                    data: { ...payload, branch_id, ...createdBy(user) },
+                    select: courseSelect,
+                }),
+            ),
+        );
+        return { success: true, message: 'Course created', data };
     }
 
-    
-    async update(branchId: number, payload: UpdateCourseDto, user: { center_id: number, branch_id: number }) {
-    return {
-        success: true,
-        message: "Courses updated successfully"
+    async update(branchId: number, id: number, payload: UpdateCourseDto, user: AuthUser) {
+        await this.branchAccess.assertBranch(user, branchId);
+        const data = await this.prisma.$transaction(async (tx) => {
+            await lockBranch(tx, branchId);
+            const course = await this.getByStatus(tx, branchId, id, 'active');
+            const durationChanged =
+                (payload.duration_minutes ?? course.duration_minutes) !== course.duration_minutes ||
+                (payload.duration_month ?? course.duration_month) !== course.duration_month;
+            // Davomiylik guruhlar jadvaliga ta'sir qiladi va to'qnashuv keltirib chiqarishi mumkin
+            if (durationChanged && await this.hasActiveGroups(tx, id)) {
+                throw new ConflictException('Duration cannot be changed while the course has active groups');
+            }
+            return tx.courses.update({ where: { id }, data: payload, select: courseSelect });
+        });
+        return { success: true, message: 'Course updated', data };
     }
-}
-    
-    async remove(branchId: number, branchIds: number[], user: { center_id: number, branch_id: number }) {
-    return {
-        success: true,
-        message: "Courses deactivated successfully"
-    }
-}
 
+    async remove(branchId: number, id: number, user: AuthUser) {
+        await this.branchAccess.assertBranch(user, branchId);
+        await this.prisma.$transaction(async (tx) => {
+            await lockBranch(tx, branchId);
+            await this.getByStatus(tx, branchId, id, 'active');
+            if (await this.hasActiveGroups(tx, id)) {
+                throw new ConflictException('Course has active groups: delete them first');
+            }
+            await tx.courses.update({ where: { id }, data: { status: 'inactive' } });
+        });
+        return { success: true, message: 'Course deleted' };
+    }
+
+    async restore(branchId: number, id: number, user: AuthUser) {
+        await this.branchAccess.assertBranch(user, branchId);
+        await this.getByStatus(this.prisma, branchId, id, 'inactive');
+        await this.prisma.courses.update({ where: { id }, data: { status: 'active' } });
+        return { success: true, message: 'Course restored' };
+    }
+
+    private async getByStatus(tx: Prisma.TransactionClient, branchId: number, id: number, status: 'active' | 'inactive') {
+        const course = await tx.courses.findFirst({ where: { id, status, branch_id: branchId } });
+        if (!course) {
+            throw new NotFoundException(status === 'active' ? 'Course not found' : 'Deleted course not found');
+        }
+        return course;
+    }
+
+    private async hasActiveGroups(tx: Prisma.TransactionClient, id: number) {
+        return await tx.groups.count({ where: { course_id: id, status: 'active' } }) > 0;
+    }
 }

@@ -1,12 +1,14 @@
-import { ApiProperty } from "@nestjs/swagger"
-import { IsNumber, IsString } from "class-validator"
+import { ApiProperty } from '@nestjs/swagger';
+import { IsInt, IsPositive, Max } from 'class-validator';
+import { Text } from '../../../common/dto/validators.js';
 
 export class CreateRoomDto {
-    @ApiProperty()
-    @IsString()
-    name: string
+    @Text(50)
+    name: string;
 
-    @ApiProperty()
-    @IsNumber()
-    capacity: number
+    @ApiProperty({ example: 15 })
+    @IsInt()
+    @IsPositive()
+    @Max(1000)
+    capacity: number;
 }

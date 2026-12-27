@@ -1,9 +1,11 @@
 import { Module } from '@nestjs/common';
-import { TeachersService } from './teachers.service.js';
+import { GroupsModule } from '../groups/groups.module.js';
 import { TeachersController } from './teachers.controller.js';
+import { TeachersService } from './teachers.service.js';
 
 @Module({
-  controllers: [TeachersController],
-  providers: [TeachersService],
+    imports: [GroupsModule],
+    controllers: [TeachersController],
+    providers: [TeachersService],
 })
-export class TeachersModule {}
+export class TeachersModule { }

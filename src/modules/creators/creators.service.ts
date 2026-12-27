@@ -1,135 +1,86 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import argon from 'argon2';
+import { ListQueryDto, pageArgs, pageResult, searchWhere } from '../../common/dto/list-query.dto.js';
+import { PrismaService } from '../../core/database/prisma.service.js';
 import { CreateCreatorDto } from './dto/create-creator.dto.js';
 import { UpdateCreatorDto } from './dto/update-creator.dto.js';
-import { PrismaService } from '../../core/database/prisma.service.js';
-import argon from "argon2"
+
+const creatorSelect = {
+    id: true,
+    fullname: true,
+    phone: true,
+    status: true,
+    center: { select: { id: true, name: true } },
+    created_at: true,
+    updated_at: true,
+} as const;
 
 @Injectable()
 export class CreatorsService {
     constructor(private prisma: PrismaService) { }
 
-    async createCreator(payload: CreateCreatorDto, centerId: number) {
-        const exists = await this.prisma.creators.findUnique({
+    async findAll(query: ListQueryDto) {
+        const where = { status: query.status, ...searchWhere(query.search, 'fullname', 'phone') };
+        const [data, total] = await Promise.all([
+            this.prisma.creators.findMany({ where, select: creatorSelect, ...pageArgs(query) }),
+            this.prisma.creators.count({ where }),
+        ]);
+        return pageResult(data, total, query);
+    }
+
+    async findOne(centerId: number) {
+        const data = await this.prisma.creators.findUnique({
             where: { center_id: centerId },
+            select: creatorSelect,
         });
-        if (exists) {
-            throw new ConflictException('Creator already exists for this center');
-        }
-        const center = await this.prisma.centers.findUnique({
-            where: { id: centerId },
-        });
-        if (!center) {
-            throw new NotFoundException('Center not found');
-        }
-        const hashedPassword = await argon.hash(payload.password)
-        await this.prisma.creators.create({
-            data: {
-                ...payload,
-                fullname: payload.fullname,
-                password: hashedPassword,
-                phone: payload.phone,
-                center_id: centerId
-            }
-        })
-        return {
-            success: true,
-            message: 'This action adds a new creator'
-        };
-    }
-
-    async findAll() {
-        const creators = await this.prisma.creators.findMany({
-            select: {
-                id: true,
-                fullname: true,
-                phone: true,
-                center: {
-                    select: {
-                        id: true,
-                        name: true
-                    }
-                },
-                created_at: true,
-                update_at: true
-            },
-            orderBy: {
-                created_at: "desc"
-            }
-        })
-        return {
-            success: true,
-            data: creators
-        }
-    }
-
-
-
-    async update(centerId: number, payload: UpdateCreatorDto) {
-
-        const creator = await this.prisma.creators.findUnique({
-            where:{
-                center_id: centerId
-            }
-        });
-
-        if (!creator) {
+        if (!data) {
             throw new NotFoundException('Creator not found');
         }
+        return { success: true, data };
+    }
 
-        const center = await this.prisma.centers.findUnique({
-            where: { id: centerId },
-        }); 
-
+    async create(centerId: number, payload: CreateCreatorDto) {
+        const center = await this.prisma.centers.findFirst({
+            where: { id: centerId, status: 'active' },
+            select: { creators: { select: { status: true } } },
+        });
         if (!center) {
             throw new NotFoundException('Center not found');
         }
-
-        const hashPassword = payload.password ? await argon.hash(payload.password) : creator.password;
-
-        await this.prisma.creators.update({
-            where: {
-                center_id: centerId
-            },
-            data: {
-                ...payload,
-                password: hashPassword,
-            },
-        });
-
-        return {
-            success: true,
-            message: `This action updates a ${centerId} creator`
+        if (center.creators) {
+            throw new ConflictException(
+                center.creators.status === 'active'
+                    ? 'Creator already exists for this center'
+                    : 'This center has a deleted creator: restore it and update its data',
+            );
         }
+
+        const data = await this.prisma.creators.create({
+            data: { ...payload, password: await argon.hash(payload.password), center_id: centerId },
+            select: creatorSelect,
+        });
+        return { success: true, message: 'Creator created', data };
     }
 
-
-    async delete(centerId: number) {
-
-        const existCreator = await this.prisma.creators.findUnique({
-                    where: {
-                        id: centerId
-                    }
-                })
-        
-                if (!existCreator) {
-                    throw new NotFoundException("Creator not found")
-                }
-                await this.prisma.creators.update({
-                    data: {
-                        status: "inactive"
-                    },
-                    where: {
-                        id: centerId
-                    }
-                })
-
-        return {
-            success:true,
-            message:`Creator deleted`
-        } 
+    async update(centerId: number, { password, ...payload }: UpdateCreatorDto) {
+        await this.assertStatus(centerId, 'active');
+        const data = await this.prisma.creators.update({
+            where: { center_id: centerId },
+            data: { ...payload, ...(password && { password: await argon.hash(password) }) },
+            select: creatorSelect,
+        });
+        return { success: true, message: 'Creator updated', data };
     }
 
-    async findOne(id: number) {
-        return `This action returns a #${id} creator`;
+    async setStatus(centerId: number, status: 'active' | 'inactive') {
+        await this.assertStatus(centerId, status === 'active' ? 'inactive' : 'active');
+        await this.prisma.creators.update({ where: { center_id: centerId }, data: { status } });
+        return { success: true, message: status === 'active' ? 'Creator restored' : 'Creator deleted' };
+    }
+
+    private async assertStatus(centerId: number, status: 'active' | 'inactive') {
+        if (!await this.prisma.creators.findFirst({ where: { center_id: centerId, status } })) {
+            throw new NotFoundException(status === 'active' ? 'Creator not found' : 'Deleted creator not found');
+        }
     }
 }

@@ -1,241 +1,250 @@
 generator client {
-    provider     = "prisma-client"
-    output       = "../src/generated/prisma"
-    moduleFormat = "cjs"
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
 }
 
 datasource db {
-    provider = "postgresql"
+  provider = "postgresql"
 }
 
 enum Gender {
-    male
-    female
+  male
+  female
 }
 
 enum Status {
-    active
-    inactive
-    freezed
-    delete
+  active
+  inactive
+  freezed
+  delete
 }
 
 enum Weekdays {
-    monday
-    tuesday
-    wednesday
-    thursday
-    friday
-    saturday
-    sunday
+  monday
+  tuesday
+  wednesday
+  thursday
+  friday
+  saturday
+  sunday
 }
 
 enum Roles {
-    superadmin
-    creator
-    admin
-    teacher
-    student
+  superadmin
+  creator
+  admin
+  teacher
+  student
 }
 
 model Centers {
-    id     Int    @id @default(autoincrement())
-    name   String @unique
-    status Status @default(active)
+  id     Int    @id @default(autoincrement())
+  name   String @unique
+  status Status @default(active)
 
-    created_at DateTime @default(now())
-    update_at  DateTime @updatedAt
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
 
-    branches Branches[]
-    creators Creators?
+  branches Branches[]
+  creators Creators?
 
-    @@map("centers")
+  @@map("centers")
 }
 
 model Creators {
-    id         Int      @id @default(autoincrement())
-    fullname   String
-    phone      String   @unique
-    password   String
-    center_id  Int
-    role       Roles    @default(creator)
-    status     Status   @default(active)
-    created_at DateTime @default(now())
-    update_at  DateTime @updatedAt
+  id         Int      @id @default(autoincrement())
+  fullname   String
+  phone      String   @unique
+  password   String
+  center_id  Int
+  role       Roles    @default(creator)
+  status     Status   @default(active)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
 
-    center   Centers    @relation(fields: [center_id], references: [id])
-    teachers Teachers[]
+  center   Centers    @relation(fields: [center_id], references: [id])
+  courses  Courses[]
+  groups   Groups[]
+  teachers Teachers[]
+  students Students[]
 
-    @@unique([center_id])
+  @@unique([center_id])
 }
 
 model Branches {
-    id         Int      @id @default(autoincrement())
-    center_id  Int
-    name       String
-    phone      String
-    adress     String
-    status     Status   @default(active)
-    created_at DateTime @default(now())
-    update_at  DateTime @updatedAt
+  id         Int      @id @default(autoincrement())
+  center_id  Int
+  name       String
+  phone      String
+  address    String
+  status     Status   @default(active)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
 
-    center   Centers    @relation(fields: [center_id], references: [id])
-    room     Rooms[]
-    courses  Courses[]
-    teachers Teachers[]
-    students Students[]
-    staffs   Staff[]
-    groups   Groups[]
+  center   Centers    @relation(fields: [center_id], references: [id])
+  room     Rooms[]
+  courses  Courses[]
+  teachers Teachers[]
+  students Students[]
+  staffs   Staff[]
+  groups   Groups[]
 
-    @@unique([center_id, name])
-    @@unique([name, phone])
+  @@unique([center_id, name])
+  @@unique([name, phone])
 }
 
 model Staff {
-    id         Int      @id @default(autoincrement())
-    branch_id  Int?
-    fullname   String
-    role       Roles
-    phone      String
-    email      String
-    birthdate  DateTime
-    photo      String?
-    password   String
-    status     Status   @default(active)
-    created_at DateTime @default(now())
-    update_at  DateTime @updatedAt
+  id         Int      @id @default(autoincrement())
+  branch_id  Int?
+  fullname   String
+  role       Roles
+  phone      String   @unique
+  email      String
+  birthdate  DateTime
+  photo      String?
+  password   String
+  status     Status   @default(active)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
 
-    branch  Branches? @relation(fields: [branch_id], references: [id])
-    groups  Groups[]
-    courses Courses[]
-
-    @@unique([branch_id, phone])
+  branch   Branches?  @relation(fields: [branch_id], references: [id])
+  groups   Groups[]
+  courses  Courses[]
+  teachers Teachers[]
+  students Students[]
 }
 
 model Rooms {
-    id         Int      @id @default(autoincrement())
-    branch_id  Int
-    name       String
-    capacity   Int
-    status     Status   @default(active)
-    created_at DateTime @default(now())
-    update_at  DateTime @updatedAt
+  id         Int      @id @default(autoincrement())
+  branch_id  Int
+  name       String
+  capacity   Int
+  status     Status   @default(active)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
 
-    branch Branches @relation(fields: [branch_id], references: [id])
-    groups Groups[]
+  branch Branches @relation(fields: [branch_id], references: [id])
+  groups Groups[]
 
-    @@unique([branch_id, name])
+  @@unique([branch_id, name])
 }
 
 model Courses {
-    id             Int      @id @default(autoincrement())
-    branch_id      Int
-    created_by     Int
-    name           String
-    duration_hours Int
-    duration_month Int
-    price          Decimal
-    description    String
-    status         Status   @default(active)
-    created_at     DateTime @default(now())
-    update_at      DateTime @updatedAt
+  id                 Int      @id @default(autoincrement())
+  branch_id          Int
+  created_by         Int?
+  created_by_creator Int?
+  name               String
+  duration_minutes   Int
+  duration_month     Int
+  price              Decimal
+  description        String
+  status             Status   @default(active)
+  created_at         DateTime @default(now())
+  updated_at         DateTime @updatedAt
 
-    branch Branches @relation(fields: [branch_id], references: [id])
-    staff  Staff    @relation(fields: [created_by], references: [id])
-    groups Groups[]
+  branch  Branches  @relation(fields: [branch_id], references: [id])
+  staff   Staff?    @relation(fields: [created_by], references: [id])
+  creator Creators? @relation(fields: [created_by_creator], references: [id])
+  groups  Groups[]
 
-    @@unique([branch_id, id])
+  @@unique([branch_id, name])
 }
 
 model Teachers {
-    id         Int      @id @default(autoincrement())
-    branch_id  Int
-    created_by Int
-    phone      String   @unique
-    email      String   @unique
-    fullname   String
-    birthdata  DateTime
-    gender     Gender
-    photo      String?
-    password   String
-    status     Status   @default(active)
-    created_at DateTime @default(now())
-    update_at  DateTime @updatedAt
+  id                 Int      @id @default(autoincrement())
+  branch_id          Int
+  created_by         Int?
+  created_by_creator Int?
+  phone              String   @unique
+  email              String   @unique
+  fullname           String
+  birthdate          DateTime
+  gender             Gender
+  photo              String?
+  password           String
+  status             Status   @default(active)
+  created_at         DateTime @default(now())
+  updated_at         DateTime @updatedAt
 
-    branch        Branches        @relation(fields: [branch_id], references: [id])
-    staff         Creators        @relation(fields: [created_by], references: [id])
-    teachersGroup TeachersGroup[]
-
-    @@unique([branch_id, phone])
+  branch        Branches        @relation(fields: [branch_id], references: [id])
+  staff         Staff?          @relation(fields: [created_by], references: [id])
+  creator       Creators?       @relation(fields: [created_by_creator], references: [id])
+  teachersGroup TeachersGroup[]
 }
 
 model Groups {
-    id         Int        @id @default(autoincrement())
-    branch_id  Int
-    created_by Int
-    name       String
-    course_id  Int
-    room_id    Int
-    week_days  Weekdays[]
-    start_time String
-    start_date DateTime
-    status     Status     @default(active)
-    created_at DateTime   @default(now())
-    update_at  DateTime   @updatedAt
+  id                 Int        @id @default(autoincrement())
+  branch_id          Int
+  created_by         Int?
+  created_by_creator Int?
+  name               String
+  course_id          Int
+  room_id            Int
+  week_days          Weekdays[]
+  start_time         String
+  start_date         DateTime
+  status             Status     @default(active)
+  created_at         DateTime   @default(now())
+  updated_at         DateTime   @updatedAt
 
-    courses        Courses         @relation(fields: [course_id], references: [id])
-    branch         Branches        @relation(fields: [branch_id], references: [id])
-    staff          Staff           @relation(fields: [created_by], references: [id])
-    rooms          Rooms           @relation(fields: [room_id], references: [id])
-    teachersGroups TeachersGroup[]
-    groupStudents  GroupStudents[]
+  courses        Courses         @relation(fields: [course_id], references: [id])
+  branch         Branches        @relation(fields: [branch_id], references: [id])
+  staff          Staff?          @relation(fields: [created_by], references: [id])
+  creator        Creators?       @relation(fields: [created_by_creator], references: [id])
+  rooms          Rooms           @relation(fields: [room_id], references: [id])
+  teachersGroups TeachersGroup[]
+  groupStudents  GroupStudents[]
 
-    @@unique([branch_id, name])
+  @@unique([branch_id, name])
 }
 
 model TeachersGroup {
-    id         Int      @id @default(autoincrement())
-    teacher_id Int
-    group_id   Int
-    status     Status   @default(active)
-    created_at DateTime @default(now())
-    update_at  DateTime @updatedAt
+  id         Int      @id @default(autoincrement())
+  teacher_id Int
+  group_id   Int
+  status     Status   @default(active)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
 
-    teacher Teachers @relation(fields: [teacher_id], references: [id])
-    groups  Groups   @relation(fields: [group_id], references: [id])
+  teacher Teachers @relation(fields: [teacher_id], references: [id])
+  groups  Groups   @relation(fields: [group_id], references: [id])
 
-    @@unique([teacher_id, group_id])
+  @@unique([teacher_id, group_id])
 }
 
 model Students {
-    id            Int             @id @default(autoincrement())
-    branch_id     Int
-    fullname      String
-    phone         String          @unique
-    email         String          @unique
-    birthdata     DateTime
-    gender        Gender
-    photo         String?
-    password      String
-    status        Status          @default(active)
-    created_at    DateTime        @default(now())
-    update_at     DateTime        @updatedAt
-    branch        Branches        @relation(fields: [branch_id], references: [id])
-    groupStudents GroupStudents[]
-
-    @@unique([branch_id, phone])
+  id                 Int             @id @default(autoincrement())
+  branch_id          Int
+  created_by         Int?
+  created_by_creator Int?
+  fullname           String
+  phone              String          @unique
+  email              String          @unique
+  birthdate          DateTime
+  gender             Gender
+  photo              String?
+  password           String
+  status             Status          @default(active)
+  created_at         DateTime        @default(now())
+  updated_at         DateTime        @updatedAt
+  branch             Branches        @relation(fields: [branch_id], references: [id])
+  staff              Staff?          @relation(fields: [created_by], references: [id])
+  creator            Creators?       @relation(fields: [created_by_creator], references: [id])
+  groupStudents      GroupStudents[]
 }
 
 model GroupStudents {
-    id         Int      @id @default(autoincrement())
-    student_id Int
-    group_id   Int
-    status     Status   @default(active)
-    created_at DateTime @default(now())
-    update_at  DateTime @updatedAt
+  id         Int      @id @default(autoincrement())
+  student_id Int
+  group_id   Int
+  status     Status   @default(active)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
 
-    group   Groups   @relation(fields: [group_id], references: [id])
-    student Students @relation(fields: [student_id], references: [id])
+  group   Groups   @relation(fields: [group_id], references: [id])
+  student Students @relation(fields: [student_id], references: [id])
 
-    @@unique([student_id, group_id])
+  @@unique([student_id, group_id])
 }
