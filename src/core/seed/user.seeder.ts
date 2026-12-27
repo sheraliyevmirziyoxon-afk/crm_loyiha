@@ -18,6 +18,7 @@ export class UserSeeder implements OnModuleInit {
     async onModuleInit() {
         const superadmin = await this.prisma.staff.findFirst({ where: { role: 'superadmin' } });
         if (superadmin) {
+            this.logger.log('Superadmin already exists, SUPERADMIN_* values in .env are not used');
             return;
         }
 
