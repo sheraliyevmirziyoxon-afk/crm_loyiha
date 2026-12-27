@@ -1,14 +1,19 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import type { AuthUser } from '../auth/auth-user.js';
 
 /**
- * Filial jadvalini o'zgartiradigan tranzaksiyalarni navbatga qo'yadi.
- * Busiz ikki parallel so'rov bitta xonani bir vaqtda band qilib qo'yishi mumkin.
+ * Filialni o'zgartiradigan tranzaksiyalarni navbatga qo'yadi. Busiz ikki parallel so'rov bitta xonani
+ * bir vaqtda band qilishi mumkin. Tartib bir xil (id bo'yicha), aks holda ikki tranzaksiya bir-birini kutib qoladi.
  */
-export async function lockBranch(tx: Prisma.TransactionClient, branchId: number) {
-    await tx.$queryRaw`SELECT id FROM "Branches" WHERE id = ${branchId} FOR UPDATE`;
+export async function lockBranches(tx: Prisma.TransactionClient, branchIds: number[]) {
+    await tx.$queryRaw`SELECT id FROM "Branches" WHERE id = ANY(${branchIds}::int[]) ORDER BY id FOR UPDATE`;
+}
+
+/** Markaz filiallardan oldin band qilinadi. */
+export async function lockCenter(tx: Prisma.TransactionClient, centerId: number) {
+    await tx.$queryRaw`SELECT id FROM "centers" WHERE id = ${centerId} FOR UPDATE`;
 }
 
 /** Filialga ruxsat qoidasi faqat shu yerda: creator o'z markazi, admin o'z filiali bilan ishlaydi. */
@@ -20,8 +25,30 @@ export class BranchAccessService {
         await this.assertBranches(user, [branchId]);
     }
 
-    async assertBranches(user: AuthUser, branchIds: number[]) {
-        const branches = await this.prisma.branches.findMany({
+    /** Filiallarni band qiladi va ruxsatni shundan keyin tekshiradi: kutish paytida filial o'chirilgan bo'lishi mumkin. */
+    async lockAndAssert(tx: Prisma.TransactionClient, user: AuthUser, ...branchIds: number[]) {
+        await lockBranches(tx, branchIds);
+        await this.assertBranches(user, branchIds, tx);
+    }
+
+    /**
+     * O'qituvchi yoki talabaning filialini (kerak bo'lsa, yangi filialni ham) band qiladi va yozuvni qayta o'qiydi.
+     * `load` ruxsat va holatni ham tekshirishi kerak.
+     */
+    async lockMember<T extends { branch_id: number }>(
+        tx: Prisma.TransactionClient, user: AuthUser, load: () => Promise<T>, newBranchId?: number,
+    ): Promise<T> {
+        const { branch_id } = await load();
+        await this.lockAndAssert(tx, user, branch_id, newBranchId ?? branch_id);
+        const member = await load();
+        if (member.branch_id !== branch_id) {
+            throw new ConflictException('The branch has just been changed, try again');
+        }
+        return member;
+    }
+
+    private async assertBranches(user: AuthUser, branchIds: number[], tx: Prisma.TransactionClient = this.prisma) {
+        const branches = await tx.branches.findMany({
             where: { AND: [{ id: { in: branchIds } }, this.branchWhere(user)] },
             select: { id: true },
         });

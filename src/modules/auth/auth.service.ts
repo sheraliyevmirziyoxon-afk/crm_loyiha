@@ -86,19 +86,22 @@ export class AuthService implements OnModuleInit {
 
     /** Javob doim bir xil: raqam tizimda bor-yo'qligini bilib bo'lmaydi. */
     async sendOtp({ phone }: SendOtpDto) {
+        // Hisob qidirilishidan oldin: Redis ishlamasa, bor va yo'q raqam bir xil 503 oladi
+        await this.redis.assertAvailable();
         const staff = await this.findActiveStaff(phone);
 
         if (staff && await this.canSendOtp(staff.id)) {
             const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
-            const keys = this.otpKeys(staff.id);
+            const key = this.otpKey(staff.id);
+            const hash = this.hashOtp(staff.id, code);
 
-            await this.redis.set(keys.attempts, 0, OTP_TTL_SECONDS);
             // NX: kod hali amalda bo'lsa, yangisi yuborilmaydi
-            if (await this.redis.setIfAbsent(keys.code, this.hashOtp(staff.id, code), OTP_TTL_SECONDS)) {
+            if (await this.redis.setIfAbsent(key, hash, OTP_TTL_SECONDS)) {
                 // Kutilmaydi, aks holda javob vaqti raqam borligini bildirib qo'yadi
                 this.emailService.sendOtp(staff.email, code).catch(async (error) => {
                     this.logger.error(`OTP email failed: ${error.message}`);
-                    await this.redis.del(keys.code).catch(() => undefined);
+                    // Xat kech qaytgan bo'lsa, o'rnida yangi kod turgan bo'lishi mumkin: unga tegilmaydi
+                    await this.redis.deleteIfEquals(key, hash).catch(() => undefined);
                 });
             }
         }
@@ -111,22 +114,24 @@ export class AuthService implements OnModuleInit {
 
     async resetPassword({ phone, code, newPassword }: ForgetPasswordDto) {
         const invalid = () => new BadRequestException('Code is wrong or expired');
+        await this.redis.assertAvailable();
 
         const staff = await this.findActiveStaff(phone);
         if (!staff) {
             throw invalid();
         }
 
-        const keys = this.otpKeys(staff.id);
-        const savedHash = await this.redis.get(keys.code);
-        if (!savedHash || await this.redis.increment(keys.attempts) > OTP_MAX_ATTEMPTS) {
+        const key = this.otpKey(staff.id);
+        const savedHash = await this.redis.get(key);
+        // Urinishlar har bir kod uchun alohida sanaladi
+        if (!savedHash || await this.redis.increment(`${key}:attempts:${savedHash}`, OTP_TTL_SECONDS) > OTP_MAX_ATTEMPTS) {
             throw invalid();
         }
         if (!timingSafeEqual(Buffer.from(savedHash), Buffer.from(this.hashOtp(staff.id, code)))) {
             throw invalid();
         }
         // Kod bir marta ishlaydi: ikki parallel so'rovdan faqat bittasi o'chira oladi
-        if (await this.redis.del(keys.code) !== 1) {
+        if (!await this.redis.deleteIfEquals(key, savedHash)) {
             throw invalid();
         }
 
@@ -167,21 +172,16 @@ export class AuthService implements OnModuleInit {
         };
     }
 
-    private otpKeys(staffId: number) {
-        return {
-            code: `otp:${staffId}:code`,
-            attempts: `otp:${staffId}:attempts`,
-            hourly: `otp:${staffId}:hourly`,
-        };
+    private otpKey(staffId: number) {
+        return `otp:${staffId}`;
     }
 
     private async canSendOtp(staffId: number) {
-        const keys = this.otpKeys(staffId);
-        if (await this.redis.get(keys.code)) {
+        const key = this.otpKey(staffId);
+        if (await this.redis.get(key)) {
             return false;
         }
-        await this.redis.setIfAbsent(keys.hourly, 0, 3600);
-        return await this.redis.increment(keys.hourly) <= OTP_MAX_PER_HOUR;
+        return await this.redis.increment(`${key}:hourly`, 3600) <= OTP_MAX_PER_HOUR;
     }
 
     private hashOtp(staffId: number, code: string) {

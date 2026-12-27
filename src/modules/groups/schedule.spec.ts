@@ -18,7 +18,8 @@ describe('overlaps', () => {
         ['boshqa kunlar', { week_days: ['tuesday'] }, false],
         ['bitta umumiy kun', { week_days: ['wednesday', 'friday'] }, true],
         ['birinchi guruh tugagach boshlansa', { start_date: new Date('2030-04-07') }, false],
-        ['tugashidan bir kun oldin boshlansa', { start_date: new Date('2030-04-06') }, true],
+        ['oxirgi umumiy dars kunida boshlansa', { start_date: new Date('2030-04-03') }, true],
+        ["davrlar kesishsa ham, unda dars kuni bo'lmasa", { start_date: new Date('2030-04-06') }, false],
     ])('%s', (_name, change, expected) => {
         const other = { ...base, ...change };
         expect(overlaps(base, other)).toBe(expected);

@@ -1,7 +1,9 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { lockBranches, lockCenter } from '../../common/branch-access/branch-access.service.js';
 import { ListQueryDto, pageArgs, pageResult, searchWhere } from '../../common/dto/list-query.dto.js';
 import { NOT_DELETED, notFoundMessage, removedMessage, removedStatus, type VisibleStatus } from '../../common/dto/status.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
+import type { Prisma } from '../../generated/prisma/client.js';
 import { CreateCenterDto } from './dto/create.dto.js';
 import { UpdateCenterDto } from './dto/update.dto.js';
 
@@ -44,8 +46,10 @@ export class CentersService {
     }
 
     async update(id: number, payload: UpdateCenterDto) {
-        await this.getByStatus(id, 'active');
-        const data = await this.prisma.centers.update({ where: { id }, data: payload, select: centerSelect });
+        const data = await this.prisma.$transaction(async (tx) => {
+            await this.lockByStatus(tx, id, 'active');
+            return tx.centers.update({ where: { id }, data: payload, select: centerSelect });
+        });
         return { success: true, message: 'Center updated', data: withCreator(data) };
     }
 
@@ -54,11 +58,12 @@ export class CentersService {
      * Butunlay o'chirilsa, ularning telefon va emaili ham bo'shaydi.
      */
     async remove(id: number) {
-        const { status: current } = await this.getByStatus(id);
-        const status = removedStatus(current);
-        await this.prisma.$transaction(async (tx) => {
+        const status = await this.prisma.$transaction(async (tx) => {
+            const status = removedStatus((await this.lockByStatus(tx, id)).status);
             await tx.centers.update({ where: { id }, data: { status } });
             if (status === 'delete') {
+                const branches = await tx.branches.findMany({ where: { center_id: id }, select: { id: true } });
+                await lockBranches(tx, branches.map((branch) => branch.id));
                 const inCenter = { where: { branch: { center_id: id } }, data: { status } };
                 await tx.creators.updateMany({ where: { center_id: id }, data: { status } });
                 await tx.staff.updateMany(inCenter);
@@ -66,18 +71,22 @@ export class CentersService {
                 await tx.students.updateMany(inCenter);
                 await tx.branches.updateMany({ where: { center_id: id }, data: { status } });
             }
+            return status;
         });
         return { success: true, message: removedMessage('Center', status) };
     }
 
     async restore(id: number) {
-        await this.getByStatus(id, 'inactive');
-        await this.prisma.centers.update({ where: { id }, data: { status: 'active' } });
+        await this.prisma.$transaction(async (tx) => {
+            await this.lockByStatus(tx, id, 'inactive');
+            await tx.centers.update({ where: { id }, data: { status: 'active' } });
+        });
         return { success: true, message: 'Center restored' };
     }
 
-    private async getByStatus(id: number, status?: VisibleStatus) {
-        const center = await this.prisma.centers.findFirst({ where: { id, ...(status ? { status } : NOT_DELETED) } });
+    private async lockByStatus(tx: Prisma.TransactionClient, id: number, status?: VisibleStatus) {
+        await lockCenter(tx, id);
+        const center = await tx.centers.findFirst({ where: { id, ...(status ? { status } : NOT_DELETED) } });
         if (!center) {
             throw new NotFoundException(notFoundMessage('Center', status));
         }

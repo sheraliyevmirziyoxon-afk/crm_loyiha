@@ -7,13 +7,13 @@ export class EmailService {
     private readonly logger = new Logger(EmailService.name);
     private readonly transporter: Transporter | null;
     private readonly from: string;
-    private readonly isProduction: boolean;
+    private readonly logOtp: boolean;
 
     constructor(config: ConfigService) {
         const user = config.get<string>('SMTP_USER');
         const pass = config.get<string>('SMTP_PASS');
         this.from = config.get<string>('SMTP_FROM') || user || '';
-        this.isProduction = config.get('NODE_ENV') === 'production';
+        this.logOtp = config.get('OTP_LOG') === 'true';
         this.transporter = user && pass
             ? createTransport({
                 host: config.get<string>('SMTP_HOST') || 'smtp.gmail.com',
@@ -26,10 +26,11 @@ export class EmailService {
 
     async sendOtp(email: string, code: string) {
         if (!this.transporter) {
-            if (this.isProduction) {
+            // Logni ko'ra oladigan odam parolni tiklab olmasligi uchun faqat ataylab yoqilganda yoziladi
+            if (!this.logOtp) {
                 throw new Error('SMTP_USER and SMTP_PASS are not configured');
             }
-            this.logger.warn(`SMTP is not configured, OTP code (development only): ${code}`);
+            this.logger.warn(`OTP code (OTP_LOG=true, development only): ${code}`);
             return;
         }
 

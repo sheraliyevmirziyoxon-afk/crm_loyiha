@@ -1,7 +1,7 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import argon from 'argon2';
 import { createdBy, type AuthUser } from '../../common/auth/auth-user.js';
-import { BranchAccessService, lockBranch } from '../../common/branch-access/branch-access.service.js';
+import { BranchAccessService } from '../../common/branch-access/branch-access.service.js';
 import { BranchListQueryDto, pageArgs, pageResult, searchWhere } from '../../common/dto/list-query.dto.js';
 import { NOT_DELETED, notFoundMessage, removedMessage, removedStatus, type VisibleStatus } from '../../common/dto/status.js';
 import { removePhoto } from '../../common/upload/photo-upload.js';
@@ -73,11 +73,10 @@ export class TeachersService {
     }
 
     async create(payload: CreateTeacherDto, user: AuthUser, photo?: string) {
-        await this.branchAccess.assertBranch(user, payload.branch_id);
         const password = await argon.hash(payload.password);
 
         const data = await this.prisma.$transaction(async (tx) => {
-            await lockBranch(tx, payload.branch_id);
+            await this.branchAccess.lockAndAssert(tx, user, payload.branch_id);
             const teacher = await tx.teachers.create({
                 data: {
                     fullname: payload.fullname,
@@ -101,19 +100,21 @@ export class TeachersService {
     }
 
     async update(id: number, payload: UpdateTeacherDto, user: AuthUser, photo?: string) {
-        const current = await this.getByStatus(this.prisma, id, user, 'active');
-        const newBranchId = payload.branch_id ?? current.branch_id;
-        if (newBranchId !== current.branch_id) {
-            await this.branchAccess.assertBranch(user, newBranchId);
-        }
         const password = payload.password && await argon.hash(payload.password);
 
-        const data = await this.prisma.$transaction(async (tx) => {
-            await lockBranch(tx, current.branch_id);
+        const { data, oldPhoto } = await this.prisma.$transaction(async (tx) => {
+            const current = await this.branchAccess.lockMember(
+                tx, user, () => this.getByStatus(tx, id, user, 'active'), payload.branch_id,
+            );
+            const newBranchId = payload.branch_id ?? current.branch_id;
             if (newBranchId !== current.branch_id && await this.hasActiveGroups(tx, id)) {
                 throw new ConflictException('Teacher is in active groups: remove from them before changing the branch');
             }
-            return tx.teachers.update({
+            if (newBranchId !== current.branch_id) {
+                // Arxivdagi guruhlardan ham chiqadi: aks holda eski filialga ko'rinib turadi va guruhni tiklab bo'lmaydi
+                await tx.teachersGroup.updateMany({ where: { teacher_id: id }, data: { status: 'inactive' } });
+            }
+            const data = await tx.teachers.update({
                 where: { id },
                 data: {
                     fullname: payload.fullname,
@@ -127,19 +128,19 @@ export class TeachersService {
                 },
                 select: teacherSelect,
             });
+            return { data, oldPhoto: current.photo };
         });
         if (photo) {
-            await removePhoto(current.photo);
+            await removePhoto(oldPhoto);
         }
         return { success: true, message: 'Teacher updated', data };
     }
 
     /** Darslar egasiz qolmasligi uchun faol guruhi bor o'qituvchi o'chirilmaydi. */
     async remove(id: number, user: AuthUser) {
-        const { branch_id } = await this.getByStatus(this.prisma, id, user);
         const status = await this.prisma.$transaction(async (tx) => {
-            await lockBranch(tx, branch_id);
-            const status = removedStatus((await this.getByStatus(tx, id, user)).status);
+            const current = await this.branchAccess.lockMember(tx, user, () => this.getByStatus(tx, id, user));
+            const status = removedStatus(current.status);
             if (await this.hasActiveGroups(tx, id)) {
                 throw new ConflictException('Teacher has active groups: remove from them first');
             }
@@ -151,8 +152,10 @@ export class TeachersService {
     }
 
     async restore(id: number, user: AuthUser) {
-        await this.getByStatus(this.prisma, id, user, 'inactive');
-        await this.prisma.teachers.update({ where: { id }, data: { status: 'active' } });
+        await this.prisma.$transaction(async (tx) => {
+            await this.branchAccess.lockMember(tx, user, () => this.getByStatus(tx, id, user, 'inactive'));
+            await tx.teachers.update({ where: { id }, data: { status: 'active' } });
+        });
         return { success: true, message: 'Teacher restored' };
     }
 

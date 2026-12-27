@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { createdBy, type AuthUser } from '../../common/auth/auth-user.js';
-import { BranchAccessService, lockBranch } from '../../common/branch-access/branch-access.service.js';
+import { BranchAccessService } from '../../common/branch-access/branch-access.service.js';
 import { BranchListQueryDto, pageArgs, pageResult, searchWhere } from '../../common/dto/list-query.dto.js';
 import { NOT_DELETED, notFoundMessage, removedMessage, removedStatus, type VisibleStatus } from '../../common/dto/status.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
@@ -111,7 +111,7 @@ export class GroupsService {
         this.assertNotPast(start_date);
 
         const data = await this.prisma.$transaction(async (tx) => {
-            await lockBranch(tx, room.branch_id);
+            await this.branchAccess.lockAndAssert(tx, user, room.branch_id);
             await this.assertPlan(tx, {
                 ...payload, start_date, branch_id: room.branch_id, teacherIds, studentIds,
             });
@@ -133,7 +133,7 @@ export class GroupsService {
     async update(id: number, payload: UpdateGroupDto, user: AuthUser) {
         const { branch_id } = await this.getByStatus(this.prisma, id, user, 'active');
         const data = await this.prisma.$transaction(async (tx) => {
-            await lockBranch(tx, branch_id);
+            await this.branchAccess.lockAndAssert(tx, user, branch_id);
             const current = await this.loadPlan(tx, id, 'active');
             const start_date = payload.start_date ? new Date(payload.start_date) : current.start_date;
             // Boshlanib bo'lgan guruhning boshqa maydonlarini o'zgartirsa bo'ladi
@@ -156,7 +156,7 @@ export class GroupsService {
     async remove(id: number, user: AuthUser) {
         const { branch_id } = await this.getByStatus(this.prisma, id, user);
         const status = await this.prisma.$transaction(async (tx) => {
-            await lockBranch(tx, branch_id);
+            await this.branchAccess.lockAndAssert(tx, user, branch_id);
             const status = removedStatus((await this.getByStatus(tx, id, user)).status);
             await tx.groups.update({ where: { id }, data: { status } });
             return status;
@@ -168,7 +168,7 @@ export class GroupsService {
     async restore(id: number, user: AuthUser) {
         const { branch_id } = await this.getByStatus(this.prisma, id, user, 'inactive');
         await this.prisma.$transaction(async (tx) => {
-            await lockBranch(tx, branch_id);
+            await this.branchAccess.lockAndAssert(tx, user, branch_id);
             await this.assertPlan(tx, await this.loadPlan(tx, id, 'inactive'));
             await tx.groups.update({ where: { id }, data: { status: 'active' } });
         });
@@ -178,7 +178,7 @@ export class GroupsService {
     async addMembers(id: number, members: Members, user: AuthUser) {
         const { branch_id } = await this.getByStatus(this.prisma, id, user, 'active');
         await this.prisma.$transaction(async (tx) => {
-            await lockBranch(tx, branch_id);
+            await this.branchAccess.lockAndAssert(tx, user, branch_id);
             await this.join(tx, id, branch_id, members);
         });
         return this.findOne(id, user);
@@ -210,7 +210,7 @@ export class GroupsService {
 
     /**
      * Guruhga a'zo qo'shadi. Teachers va Students modullari ham shuni chaqiradi.
-     * Chaqiruvchi avval filialni `lockBranch` bilan band qilgan bo'lishi kerak.
+     * Chaqiruvchi avval filialni `lockAndAssert` bilan band qilgan bo'lishi kerak.
      */
     async join(tx: Tx, groupId: number, branchId: number, { teacherIds = [], studentIds = [] }: Members) {
         const plan = await this.loadPlan(tx, groupId, 'active', branchId);

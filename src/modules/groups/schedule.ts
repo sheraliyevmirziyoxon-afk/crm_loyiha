@@ -1,6 +1,8 @@
 import type { Weekdays } from '../../generated/prisma/enums.js';
 
 const MINUTES_IN_DAY = 24 * 60;
+/** Date.getUTCDay() tartibida */
+const DAYS: Weekdays[] = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 
 export interface Schedule {
     week_days: Weekdays[];
@@ -31,12 +33,23 @@ export function endsAfterMidnight({ start_time, duration_minutes }: Pick<Schedul
     return toMinutes(start_time) + duration_minutes > MINUTES_IN_DAY;
 }
 
-/** Ikki guruh bir vaqtga tushadimi: umumiy kun, kesishgan soat va kesishgan davr bo'lsa. Ketma-ket darslar to'qnashmaydi. */
+/** Ikki guruh bir vaqtga tushadimi: soatlari kesishsa va ikkalasi ham davom etayotgan davrda umumiy dars kuni bo'lsa. */
 export function overlaps(a: Schedule, b: Schedule) {
-    const sameDay = a.week_days.some((day) => b.week_days.includes(day));
     const startA = toMinutes(a.start_time);
     const startB = toMinutes(b.start_time);
     const sameTime = startA < startB + b.duration_minutes && startB < startA + a.duration_minutes;
-    const samePeriod = a.start_date < endDate(b) && b.start_date < endDate(a);
-    return sameDay && sameTime && samePeriod;
+    return sameTime && hasSharedDay(a, b);
+}
+
+function hasSharedDay(a: Schedule, b: Schedule) {
+    const day = new Date(Math.max(a.start_date.getTime(), b.start_date.getTime()));
+    const end = Math.min(endDate(a).getTime(), endDate(b).getTime());
+    for (let i = 0; i < 7 && day.getTime() < end; i++) {
+        const name = DAYS[day.getUTCDay()];
+        if (a.week_days.includes(name) && b.week_days.includes(name)) {
+            return true;
+        }
+        day.setUTCDate(day.getUTCDate() + 1);
+    }
+    return false;
 }

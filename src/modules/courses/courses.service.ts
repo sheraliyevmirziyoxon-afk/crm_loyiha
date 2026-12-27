@@ -1,6 +1,6 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { createdBy, type AuthUser } from '../../common/auth/auth-user.js';
-import { BranchAccessService, lockBranch } from '../../common/branch-access/branch-access.service.js';
+import { BranchAccessService } from '../../common/branch-access/branch-access.service.js';
 import { ListQueryDto, pageArgs, pageResult, searchWhere } from '../../common/dto/list-query.dto.js';
 import { NOT_DELETED, notFoundMessage, removedMessage, removedStatus, type VisibleStatus } from '../../common/dto/status.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
@@ -59,30 +59,25 @@ export class CoursesService {
 
     /** Kurs har bir filialda alohida yozuv bo'ladi: yo hammasida yaratiladi, yo hech birida. */
     async create({ branchIds, ...payload }: CreateCourseDto, user: AuthUser) {
-        await this.branchAccess.assertBranches(user, branchIds);
-
-        const existing = await this.prisma.courses.findFirst({
-            where: { name: payload.name, branch_id: { in: branchIds }, ...NOT_DELETED },
+        const data = await this.prisma.$transaction(async (tx) => {
+            await this.branchAccess.lockAndAssert(tx, user, ...branchIds);
+            const existing = await tx.courses.findFirst({
+                where: { name: payload.name, branch_id: { in: branchIds }, ...NOT_DELETED },
+            });
+            if (existing) {
+                throw new ConflictException(`Course already exists with this name in branch ${existing.branch_id}`);
+            }
+            return tx.courses.createManyAndReturn({
+                data: branchIds.map((branch_id) => ({ ...payload, branch_id, ...createdBy(user) })),
+                select: courseSelect,
+            });
         });
-        if (existing) {
-            throw new ConflictException(`Course already exists with this name in branch ${existing.branch_id}`);
-        }
-
-        const data = await this.prisma.$transaction(
-            branchIds.map((branch_id) =>
-                this.prisma.courses.create({
-                    data: { ...payload, branch_id, ...createdBy(user) },
-                    select: courseSelect,
-                }),
-            ),
-        );
         return { success: true, message: 'Course created', data };
     }
 
     async update(branchId: number, id: number, payload: UpdateCourseDto, user: AuthUser) {
-        await this.branchAccess.assertBranch(user, branchId);
         const data = await this.prisma.$transaction(async (tx) => {
-            await lockBranch(tx, branchId);
+            await this.branchAccess.lockAndAssert(tx, user, branchId);
             const course = await this.getByStatus(tx, branchId, id, 'active');
             const durationChanged =
                 (payload.duration_minutes ?? course.duration_minutes) !== course.duration_minutes ||
@@ -97,9 +92,8 @@ export class CoursesService {
     }
 
     async remove(branchId: number, id: number, user: AuthUser) {
-        await this.branchAccess.assertBranch(user, branchId);
         const status = await this.prisma.$transaction(async (tx) => {
-            await lockBranch(tx, branchId);
+            await this.branchAccess.lockAndAssert(tx, user, branchId);
             const status = removedStatus((await this.getByStatus(tx, branchId, id)).status);
             if (await this.hasActiveGroups(tx, id)) {
                 throw new ConflictException('Course has active groups: delete them first');
@@ -111,9 +105,11 @@ export class CoursesService {
     }
 
     async restore(branchId: number, id: number, user: AuthUser) {
-        await this.branchAccess.assertBranch(user, branchId);
-        await this.getByStatus(this.prisma, branchId, id, 'inactive');
-        await this.prisma.courses.update({ where: { id }, data: { status: 'active' } });
+        await this.prisma.$transaction(async (tx) => {
+            await this.branchAccess.lockAndAssert(tx, user, branchId);
+            await this.getByStatus(tx, branchId, id, 'inactive');
+            await tx.courses.update({ where: { id }, data: { status: 'active' } });
+        });
         return { success: true, message: 'Course restored' };
     }
 

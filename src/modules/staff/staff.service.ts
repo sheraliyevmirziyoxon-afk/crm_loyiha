@@ -6,6 +6,7 @@ import { ListQueryDto, pageArgs, pageResult, searchWhere } from '../../common/dt
 import { NOT_DELETED, notFoundMessage, removedMessage, removedStatus, type VisibleStatus } from '../../common/dto/status.js';
 import { removePhoto } from '../../common/upload/photo-upload.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
+import type { Prisma } from '../../generated/prisma/client.js';
 import { CreateStaffDto } from './dto/create-staff.dto.js';
 import { UpdateStaffDto } from './dto/update-staff.dto.js';
 
@@ -57,19 +58,22 @@ export class StaffService {
     }
 
     async create(payload: CreateStaffDto, user: AuthUser, photo?: string) {
-        await this.branchAccess.assertBranch(user, payload.branch_id);
-        const data = await this.prisma.staff.create({
-            data: {
-                fullname: payload.fullname,
-                role: payload.role,
-                phone: payload.phone,
-                email: payload.email,
-                branch_id: payload.branch_id,
-                birthdate: new Date(payload.birthdate),
-                password: await argon.hash(payload.password),
-                photo,
-            },
-            select: staffSelect,
+        const password = await argon.hash(payload.password);
+        const data = await this.prisma.$transaction(async (tx) => {
+            await this.branchAccess.lockAndAssert(tx, user, payload.branch_id);
+            return tx.staff.create({
+                data: {
+                    fullname: payload.fullname,
+                    role: payload.role,
+                    phone: payload.phone,
+                    email: payload.email,
+                    branch_id: payload.branch_id,
+                    birthdate: new Date(payload.birthdate),
+                    password,
+                    photo,
+                },
+                select: staffSelect,
+            });
         });
         return { success: true, message: 'Staff created', data };
     }
@@ -78,48 +82,54 @@ export class StaffService {
         if (user.type === 'staff' && user.id !== id) {
             throw new ForbiddenException('You can only update your own data');
         }
-        await this.branchAccess.assertBranch(user, branchId);
-        const staff = await this.getByStatus(branchId, id, 'active');
-        if (payload.branch_id !== undefined) {
-            await this.branchAccess.assertBranch(user, payload.branch_id);
-        }
+        const password = payload.password && await argon.hash(payload.password);
 
-        const data = await this.prisma.staff.update({
-            where: { id },
-            data: {
-                fullname: payload.fullname,
-                role: payload.role,
-                phone: payload.phone,
-                email: payload.email,
-                branch_id: payload.branch_id,
-                birthdate: payload.birthdate && new Date(payload.birthdate),
-                password: payload.password && await argon.hash(payload.password),
-                photo,
-            },
-            select: staffSelect,
+        const { data, oldPhoto } = await this.prisma.$transaction(async (tx) => {
+            await this.branchAccess.lockAndAssert(tx, user, branchId, payload.branch_id ?? branchId);
+            const current = await this.getByStatus(tx, branchId, id, 'active');
+            const data = await tx.staff.update({
+                where: { id },
+                data: {
+                    fullname: payload.fullname,
+                    role: payload.role,
+                    phone: payload.phone,
+                    email: payload.email,
+                    branch_id: payload.branch_id,
+                    birthdate: payload.birthdate && new Date(payload.birthdate),
+                    password,
+                    photo,
+                },
+                select: staffSelect,
+            });
+            return { data, oldPhoto: current.photo };
         });
         if (photo) {
-            await removePhoto(staff.photo);
+            await removePhoto(oldPhoto);
         }
         return { success: true, message: 'Staff updated', data };
     }
 
     async remove(branchId: number, id: number, user: AuthUser) {
-        await this.branchAccess.assertBranch(user, branchId);
-        const status = removedStatus((await this.getByStatus(branchId, id)).status);
-        await this.prisma.staff.update({ where: { id }, data: { status } });
+        const status = await this.prisma.$transaction(async (tx) => {
+            await this.branchAccess.lockAndAssert(tx, user, branchId);
+            const status = removedStatus((await this.getByStatus(tx, branchId, id)).status);
+            await tx.staff.update({ where: { id }, data: { status } });
+            return status;
+        });
         return { success: true, message: removedMessage('Staff', status) };
     }
 
     async restore(branchId: number, id: number, user: AuthUser) {
-        await this.branchAccess.assertBranch(user, branchId);
-        await this.getByStatus(branchId, id, 'inactive');
-        await this.prisma.staff.update({ where: { id }, data: { status: 'active' } });
+        await this.prisma.$transaction(async (tx) => {
+            await this.branchAccess.lockAndAssert(tx, user, branchId);
+            await this.getByStatus(tx, branchId, id, 'inactive');
+            await tx.staff.update({ where: { id }, data: { status: 'active' } });
+        });
         return { success: true, message: 'Staff restored' };
     }
 
-    private async getByStatus(branchId: number, id: number, status?: VisibleStatus) {
-        const staff = await this.prisma.staff.findFirst({
+    private async getByStatus(tx: Prisma.TransactionClient, branchId: number, id: number, status?: VisibleStatus) {
+        const staff = await tx.staff.findFirst({
             where: { id, branch_id: branchId, ...(status ? { status } : NOT_DELETED) },
         });
         if (!staff) {

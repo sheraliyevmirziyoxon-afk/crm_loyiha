@@ -3,10 +3,10 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiConsumes } from '@nestjs/swagger';
 import { randomUUID } from 'crypto';
 import { mkdirSync } from 'fs';
-import { unlink } from 'fs/promises';
+import { open, unlink } from 'fs/promises';
 import { diskStorage } from 'multer';
 import { basename, extname, join } from 'path';
-import { catchError, from, mergeMap, Observable, throwError } from 'rxjs';
+import { catchError, from, mergeMap, Observable, of, throwError } from 'rxjs';
 
 export const UPLOADS_DIR = join(process.cwd(), 'src', 'uploads');
 
@@ -16,6 +16,12 @@ const PHOTO_TYPES: Record<string, string> = {
     '.jpeg': 'image/jpeg',
     '.png': 'image/png',
     '.webp': 'image/webp',
+};
+// Fayl boshidagi baytlar: nomi va turini mijoz yozadi, ularga ishonib bo'lmaydi
+const SIGNATURES: Record<string, RegExp> = {
+    'image/jpeg': /^ffd8ff/,
+    'image/png': /^89504e470d0a1a0a/,
+    'image/webp': /^52494646.{8}57454250/,
 };
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 
@@ -30,12 +36,26 @@ export async function removePhoto(filename?: string | null) {
     });
 }
 
-/** So'rov xato bilan tugasa (validatsiya, takroriy telefon...), yuklangan rasmni o'chiradi. */
+async function assertPhotoContent(file: Express.Multer.File) {
+    const handle = await open(file.path);
+    try {
+        const { buffer, bytesRead } = await handle.read(Buffer.alloc(12), 0, 12, 0);
+        if (!SIGNATURES[file.mimetype].test(buffer.toString('hex', 0, bytesRead))) {
+            throw new UnsupportedMediaTypeException('Photo content is not a valid jpg, png or webp');
+        }
+    } finally {
+        await handle.close();
+    }
+}
+
+/** Rasm haqiqiyligini tekshiradi. So'rov xato bilan tugasa (validatsiya, takroriy telefon...), yuklangan rasmni o'chiradi. */
 @Injectable()
-class RemovePhotoOnError implements NestInterceptor {
+class CheckPhoto implements NestInterceptor {
     intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
         const { file } = context.switchToHttp().getRequest();
-        return next.handle().pipe(
+        const checked = file ? from(assertPhotoContent(file)) : of(undefined);
+        return checked.pipe(
+            mergeMap(() => next.handle()),
             catchError((error) =>
                 from(removePhoto(file?.filename)).pipe(mergeMap(() => throwError(() => error))),
             ),
@@ -64,7 +84,7 @@ export function PhotoUpload() {
                     cb(null, true);
                 },
             }),
-            RemovePhotoOnError,
+            CheckPhoto,
         ),
     );
 }

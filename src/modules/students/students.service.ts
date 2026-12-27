@@ -1,7 +1,7 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import argon from 'argon2';
 import { createdBy, type AuthUser } from '../../common/auth/auth-user.js';
-import { BranchAccessService, lockBranch } from '../../common/branch-access/branch-access.service.js';
+import { BranchAccessService } from '../../common/branch-access/branch-access.service.js';
 import { BranchListQueryDto, pageArgs, pageResult, searchWhere } from '../../common/dto/list-query.dto.js';
 import { NOT_DELETED, notFoundMessage, removedMessage, removedStatus, type VisibleStatus } from '../../common/dto/status.js';
 import { removePhoto } from '../../common/upload/photo-upload.js';
@@ -73,11 +73,10 @@ export class StudentsService {
     }
 
     async create(payload: CreateStudentDto, user: AuthUser, photo?: string) {
-        await this.branchAccess.assertBranch(user, payload.branch_id);
         const password = await argon.hash(payload.password);
 
         const data = await this.prisma.$transaction(async (tx) => {
-            await lockBranch(tx, payload.branch_id);
+            await this.branchAccess.lockAndAssert(tx, user, payload.branch_id);
             const student = await tx.students.create({
                 data: {
                     fullname: payload.fullname,
@@ -101,19 +100,21 @@ export class StudentsService {
     }
 
     async update(id: number, payload: UpdateStudentDto, user: AuthUser, photo?: string) {
-        const current = await this.getByStatus(this.prisma, id, user, 'active');
-        const newBranchId = payload.branch_id ?? current.branch_id;
-        if (newBranchId !== current.branch_id) {
-            await this.branchAccess.assertBranch(user, newBranchId);
-        }
         const password = payload.password && await argon.hash(payload.password);
 
-        const data = await this.prisma.$transaction(async (tx) => {
-            await lockBranch(tx, current.branch_id);
+        const { data, oldPhoto } = await this.prisma.$transaction(async (tx) => {
+            const current = await this.branchAccess.lockMember(
+                tx, user, () => this.getByStatus(tx, id, user, 'active'), payload.branch_id,
+            );
+            const newBranchId = payload.branch_id ?? current.branch_id;
             if (newBranchId !== current.branch_id && await this.hasActiveGroups(tx, id)) {
                 throw new ConflictException('Student is in active groups: remove from them before changing the branch');
             }
-            return tx.students.update({
+            if (newBranchId !== current.branch_id) {
+                // Arxivdagi guruhlardan ham chiqadi: aks holda eski filialga ko'rinib turadi va guruhni tiklab bo'lmaydi
+                await tx.groupStudents.updateMany({ where: { student_id: id }, data: { status: 'inactive' } });
+            }
+            const data = await tx.students.update({
                 where: { id },
                 data: {
                     fullname: payload.fullname,
@@ -127,19 +128,19 @@ export class StudentsService {
                 },
                 select: studentSelect,
             });
+            return { data, oldPhoto: current.photo };
         });
         if (photo) {
-            await removePhoto(current.photo);
+            await removePhoto(oldPhoto);
         }
         return { success: true, message: 'Student updated', data };
     }
 
     /** Talaba guruhlaridan ham chiqariladi va joyi bo'shaydi. */
     async remove(id: number, user: AuthUser) {
-        const { branch_id } = await this.getByStatus(this.prisma, id, user);
         const status = await this.prisma.$transaction(async (tx) => {
-            await lockBranch(tx, branch_id);
-            const status = removedStatus((await this.getByStatus(tx, id, user)).status);
+            const current = await this.branchAccess.lockMember(tx, user, () => this.getByStatus(tx, id, user));
+            const status = removedStatus(current.status);
             await tx.groupStudents.updateMany({ where: { student_id: id }, data: { status: 'inactive' } });
             await tx.students.update({ where: { id }, data: { status } });
             return status;
@@ -148,8 +149,10 @@ export class StudentsService {
     }
 
     async restore(id: number, user: AuthUser) {
-        await this.getByStatus(this.prisma, id, user, 'inactive');
-        await this.prisma.students.update({ where: { id }, data: { status: 'active' } });
+        await this.prisma.$transaction(async (tx) => {
+            await this.branchAccess.lockMember(tx, user, () => this.getByStatus(tx, id, user, 'inactive'));
+            await tx.students.update({ where: { id }, data: { status: 'active' } });
+        });
         return { success: true, message: 'Student restored' };
     }
 

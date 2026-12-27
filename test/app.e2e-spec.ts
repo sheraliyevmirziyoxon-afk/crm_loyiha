@@ -121,6 +121,7 @@ describe('auth', () => {
 
 describe('parolni tiklash', () => {
     let staffPhone: string;
+    let otpKey: string;
     const send = () => call('post', '/auth/send/otp', undefined, { phone: staffPhone }).expect(200);
     const reset = (code: string, newPassword = 'after-reset') =>
         call('patch', '/auth/forget/password', undefined, { phone: staffPhone, code, newPassword });
@@ -129,7 +130,8 @@ describe('parolni tiklash', () => {
         const data = staffData(a.branchId);
         staffPhone = data.phone;
         const staffId = await id(call('post', '/staff', a.creator, data));
-        await app.get(RedisService).del(`otp:${staffId}:code`, `otp:${staffId}:attempts`, `otp:${staffId}:hourly`);
+        otpKey = `otp:${staffId}`;
+        await app.get(RedisService).del(otpKey, `${otpKey}:hourly`);
         sentCodes = [];
     });
 
@@ -146,6 +148,46 @@ describe('parolni tiklash', () => {
         expect(sentCodes).toHaveLength(1);
         const unknown = await call('post', '/auth/send/otp', undefined, { phone: phone() }).expect(200);
         expect(unknown.body).toEqual(known.body);
+    });
+
+    it("ikki parallel so'rovdan faqat bittasi parolni o'zgartiradi", async () => {
+        await send();
+        const passwords = ['first-password', 'second-password'];
+        const results = await Promise.all(passwords.map((password) => reset(sentCodes[0], password)));
+        expect(results.map((res) => res.status).sort()).toEqual([200, 400]);
+        const winner = results.findIndex((res) => res.status === 200);
+        await login(staffPhone, passwords[winner]);
+        await call('post', '/auth/login', undefined, { phone: staffPhone, password: passwords[1 - winner] }).expect(401);
+    });
+
+    it("xat yuborilmasa kod o'chadi, lekin o'rniga kelgan yangi kodga tegilmaydi", async () => {
+        const redis = app.get(RedisService);
+        let fail: (error: Error) => void = () => undefined;
+        const spy = vi.spyOn(app.get(EmailService), 'sendOtp')
+            .mockImplementation(() => new Promise((_resolve, reject) => { fail = reject; }));
+        await send();
+        await redis.del(otpKey);
+        await redis.setIfAbsent(otpKey, 'newer-code', 60);
+        fail(new Error('timeout'));
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(await redis.get(otpKey)).toBe('newer-code');
+        spy.mockRestore();
+    });
+
+    it('soatlik hisoblagich muddatsiz qolmaydi', async () => {
+        const redis = app.get(RedisService);
+        expect(await redis.increment(`${otpKey}:hourly`, 3600)).toBe(1);
+        expect(await (redis as any).client.ttl(`${otpKey}:hourly`)).toBeGreaterThan(3500);
+    });
+
+    it("Redis ishlamasa ham bor va yo'q raqam bir xil javob oladi", async () => {
+        const spy = vi.spyOn((app.get(RedisService) as any).client, 'ping').mockRejectedValue(new Error('down'));
+        const body = { code: '123456', newPassword: 'new-password' };
+        for (const number of [staffPhone, phone()]) {
+            await call('post', '/auth/send/otp', undefined, { phone: number }).expect(503);
+            await call('patch', '/auth/forget/password', undefined, { phone: number, ...body }).expect(503);
+        }
+        spy.mockRestore();
     });
 
     it("5 ta xato urinishdan keyin to'g'ri kod ham o'tmaydi", async () => {
@@ -260,6 +302,9 @@ describe('rooms va courses', () => {
         expect(await prisma.courses.findUnique({ where: { id: byCreator } })).toMatchObject({ created_by: null, created_by_creator: expect.any(Number) });
 
         await call('post', '/courses', a.admin, courseData(a.branchId, { price: -1 })).expect(400);
+        for (const price of ['', ' ', false, true, null]) {
+            await call('post', '/courses', a.admin, courseData(a.branchId, { price })).expect(400);
+        }
         await call('post', '/courses', a.admin, courseData(a.branchId, { branchIds: [] })).expect(400);
         await call('post', '/courses', a.admin, courseData(a.branchId, { branchIds: ['x'] })).expect(400);
         await call('put', `/courses/${a.branchId}/${byAdmin}`, a.admin, { price: 1 }).expect(200);
@@ -338,6 +383,8 @@ describe('rasm', () => {
 
         await upload('post', '/students', person(a.branchId, { gender: 'x' }), 'x.png', 'image/png').expect(400);
         await upload('post', '/students', person(a.branchId, { phone: body.data.phone }), 'x.png', 'image/png').expect(409);
+        await call('post', '/students', a.admin).field('fullname', 'x')
+            .attach('photo', Buffer.from('oddiy matn'), { filename: 'x.png', contentType: 'image/png' }).expect(415);
         await upload('post', '/students', person(a.branchId), 'x.html', 'text/html').expect(415);
         await upload('post', '/students', person(a.branchId), 'x.svg', 'image/svg+xml').expect(415);
         expect(files()).toBe(before + 1);
@@ -531,6 +578,77 @@ describe("arxiv va butunlay o'chirish", () => {
         await call('post', '/students', a.admin, { ...student, branch_id: a.branchId }).expect(201);
         expect(await prisma.creators.findFirst({ where: { center_id: d.centerId } })).toMatchObject({ status: 'delete' });
         await call('get', '/branches', b.creator).expect(200);
+    });
+});
+
+describe("parallel so'rovlar", () => {
+    const times = (n: number) => Array.from({ length: n }, (_, i) => i);
+
+    it("arxivdan o'chirish va tiklash: filial ham, odamlari ham bir xil holatda qoladi", async () => {
+        const c = await makeCenter(superadmin);
+        for (const _ of times(6)) {
+            const branchId = await id(call('post', '/branches', c.creator, { name: `Branch ${++counter}`, phone: phone(), address: 'Tashkent' }));
+            const staffId = await id(call('post', '/staff', c.creator, staffData(branchId)));
+            await call('delete', `/branches/${branchId}`, c.creator).expect(200);
+            await Promise.all([
+                call('delete', `/branches/${branchId}`, c.creator),
+                call('patch', `/branches/${branchId}/restore`, c.creator),
+            ]);
+            const branch = await prisma.branches.findUniqueOrThrow({ where: { id: branchId } });
+            const staff = await prisma.staff.findUniqueOrThrow({ where: { id: staffId } });
+            expect(staff.status === 'delete').toBe(branch.status === 'delete');
+        }
+    });
+
+    it("filial o'chirilayotganda unga yangi odam qo'shilib qolmaydi", async () => {
+        const c = await makeCenter(superadmin);
+        for (const i of times(6)) {
+            const branchId = await id(call('post', '/branches', c.creator, { name: `Branch ${++counter}`, phone: phone(), address: 'Tashkent' }));
+            const path = ['/students', '/teachers', '/staff'][i % 3];
+            const data = path === '/staff' ? staffData(branchId) : person(branchId);
+            const [created] = await Promise.all([
+                call('post', path, c.creator, data),
+                call('delete', `/branches/${branchId}`, c.creator).then(() => call('delete', `/branches/${branchId}`, c.creator)),
+            ]);
+            expect([201, 403]).toContain(created.status);
+            const table = (prisma as any)[path.slice(1)];
+            expect(await table.count({ where: { branch_id: branchId, status: { not: 'delete' } } })).toBe(0);
+        }
+    });
+
+    it("boshqa filialga o'tish va guruhga qo'shish birga bajarilmaydi", async () => {
+        const c = await makeCenter(superadmin);
+        const other = await id(call('post', '/branches', c.creator, { name: `Branch ${++counter}`, phone: phone(), address: 'Tashkent' }));
+        const room_id = await id(call('post', `/rooms/${c.branchId}`, c.admin, { name: 'Room R', capacity: 50 }));
+        const course_id = await id(call('post', '/courses', c.admin, courseData(c.branchId)));
+        const groupId = await id(call('post', '/groups', c.admin, { name: 'Group G', room_id, course_id, week_days: ['monday'], start_time: '10:00', start_date: '2090-01-02' }));
+        for (const _ of times(6)) {
+            const studentId = await id(call('post', '/students', c.creator, person(c.branchId)));
+            await Promise.all([
+                call('put', `/students/${studentId}`, c.creator, { branch_id: other }),
+                call('post', `/groups/${groupId}/students`, c.creator, { studentIds: [studentId] }),
+                call('put', `/students/${studentId}`, c.creator, { fullname: 'Renamed' }),
+            ]);
+            const student = await prisma.students.findUniqueOrThrow({ where: { id: studentId }, include: { groupStudents: { where: { status: 'active' } } } });
+            expect(student.groupStudents.length ? c.branchId : other).toBe(student.branch_id);
+        }
+    });
+
+    it("boshqa filialga o'tgan talaba eski filialning arxivdagi guruhida ko'rinmaydi, guruh tiklanadi", async () => {
+        const c = await makeCenter(superadmin);
+        const other = await id(call('post', '/branches', c.creator, { name: `Branch ${++counter}`, phone: phone(), address: 'Tashkent' }));
+        const room_id = await id(call('post', `/rooms/${c.branchId}`, c.admin, { name: 'Room R', capacity: 5 }));
+        const course_id = await id(call('post', '/courses', c.admin, courseData(c.branchId)));
+        const studentId = await id(call('post', '/students', c.admin, person(c.branchId)));
+        const teacherId = await id(call('post', '/teachers', c.admin, person(c.branchId)));
+        const groupId = await id(call('post', '/groups', c.admin, { name: 'Group G', room_id, course_id, week_days: ['monday'], start_time: '10:00', start_date: '2090-01-02', studentIds: [studentId], teacherIds: [teacherId] }));
+        await call('put', `/students/${studentId}`, c.creator, { branch_id: other }).expect(409);
+        await call('delete', `/groups/${groupId}`, c.admin).expect(200);
+        await call('put', `/students/${studentId}`, c.creator, { branch_id: other }).expect(200);
+        await call('put', `/teachers/${teacherId}`, c.creator, { branch_id: other }).expect(200);
+        const { body } = await call('get', `/groups/${groupId}`, c.admin).expect(200);
+        expect(body.data).toMatchObject({ students: [], teachers: [] });
+        await call('patch', `/groups/${groupId}/restore`, c.admin).expect(200);
     });
 });
 

@@ -1,9 +1,13 @@
 import { applyDecorators } from '@nestjs/common';
 import { ApiProperty } from '@nestjs/swagger';
-import { Transform, Type } from 'class-transformer';
+import { Transform } from 'class-transformer';
 import { ArrayMaxSize, ArrayUnique, IsArray, IsEmail, IsInt, IsNotEmpty, IsPhoneNumber, IsPositive, IsString, Max, MaxLength, MinLength, ValidateBy } from 'class-validator';
 
 const MAX_INT = 2_147_483_647;
+
+/** Faqat son yozilgan matnni songa aylantiradi: "" va false 0 bo'lib qolmaydi, validatsiyadan o'tmaydi. */
+export const ToNumber = () =>
+    Transform(({ value }) => (typeof value === 'string' && value.trim() ? Number(value) : value));
 
 /** Bo'sh joylardan tozalangan, bo'sh bo'lmagan matn. */
 export const Text = (max = 100, min = 1, example?: string) =>
@@ -46,7 +50,7 @@ export const Password = () =>
     applyDecorators(ApiProperty({ minLength: 8 }), IsString(), MinLength(8), MaxLength(64));
 
 export const Id = () =>
-    applyDecorators(ApiProperty({ example: 1 }), Type(() => Number), IsInt(), IsPositive(), Max(MAX_INT));
+    applyDecorators(ApiProperty({ example: 1 }), ToNumber(), IsInt(), IsPositive(), Max(MAX_INT));
 
 /** [1,2] ham, multipart'dagi "1,2" ham qabul qilinadi. */
 export const IdList = () =>

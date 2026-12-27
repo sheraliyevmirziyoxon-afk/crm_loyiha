@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import argon from 'argon2';
+import { isEmail, isPhoneNumber, length } from 'class-validator';
 import { normalizePhone } from '../../common/dto/validators.js';
 import { PrismaService } from '../database/prisma.service.js';
 
@@ -28,10 +29,16 @@ export class UserSeeder implements OnModuleInit {
             return;
         }
 
+        const normalizedPhone = normalizePhone(phone) as string;
+        // Login shu qoidalarni talab qiladi: noto'g'ri qiymat bilan yaratilgan superadmin tizimga kira olmaydi
+        if (!isPhoneNumber(normalizedPhone, 'UZ') || !isEmail(email) || !length(password, 8, 64)) {
+            throw new Error('Check .env: SUPERADMIN_PHONE must be an Uzbek number, SUPERADMIN_EMAIL a valid email and SUPERADMIN_PASSWORD 8 to 64 characters');
+        }
+
         await this.prisma.staff.create({
             data: {
                 fullname: this.config.get<string>('SUPERADMIN_FULLNAME') || 'Superadmin',
-                phone: normalizePhone(phone) as string,
+                phone: normalizedPhone,
                 email: email.toLowerCase(),
                 password: await argon.hash(password),
                 role: 'superadmin',
