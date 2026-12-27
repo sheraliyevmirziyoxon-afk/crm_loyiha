@@ -1,0 +1,27 @@
+-- Butunlay o'chirilgan (status = 'delete') yozuvlar bazada qoladi, lekin telefon, email va nomni band qilmaydi.
+DROP INDEX "centers_name_key";
+CREATE UNIQUE INDEX "centers_name_key" ON "centers"("name") WHERE (status <> 'delete');
+DROP INDEX "Creators_phone_key";
+CREATE UNIQUE INDEX "Creators_phone_key" ON "Creators"("phone") WHERE (status <> 'delete');
+DROP INDEX "Creators_center_id_key";
+CREATE UNIQUE INDEX "Creators_center_id_key" ON "Creators"("center_id") WHERE (status <> 'delete');
+DROP INDEX "Branches_center_id_name_key";
+CREATE UNIQUE INDEX "Branches_center_id_name_key" ON "Branches"("center_id", "name") WHERE (status <> 'delete');
+DROP INDEX "Branches_name_phone_key";
+CREATE UNIQUE INDEX "Branches_name_phone_key" ON "Branches"("name", "phone") WHERE (status <> 'delete');
+DROP INDEX "Staff_phone_key";
+CREATE UNIQUE INDEX "Staff_phone_key" ON "Staff"("phone") WHERE (status <> 'delete');
+DROP INDEX "Rooms_branch_id_name_key";
+CREATE UNIQUE INDEX "Rooms_branch_id_name_key" ON "Rooms"("branch_id", "name") WHERE (status <> 'delete');
+DROP INDEX "Courses_branch_id_name_key";
+CREATE UNIQUE INDEX "Courses_branch_id_name_key" ON "Courses"("branch_id", "name") WHERE (status <> 'delete');
+DROP INDEX "Groups_branch_id_name_key";
+CREATE UNIQUE INDEX "Groups_branch_id_name_key" ON "Groups"("branch_id", "name") WHERE (status <> 'delete');
+DROP INDEX "Teachers_phone_key";
+CREATE UNIQUE INDEX "Teachers_phone_key" ON "Teachers"("phone") WHERE (status <> 'delete');
+DROP INDEX "Teachers_email_key";
+CREATE UNIQUE INDEX "Teachers_email_key" ON "Teachers"("email") WHERE (status <> 'delete');
+DROP INDEX "Students_phone_key";
+CREATE UNIQUE INDEX "Students_phone_key" ON "Students"("phone") WHERE (status <> 'delete');
+DROP INDEX "Students_email_key";
+CREATE UNIQUE INDEX "Students_email_key" ON "Students"("email") WHERE (status <> 'delete');

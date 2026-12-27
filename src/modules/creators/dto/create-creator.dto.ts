@@ -1,20 +1,12 @@
-import { ApiProperty } from "@nestjs/swagger"
-import { IsAlpha, IsPhoneNumber, IsString, Max, MaxLength, Min, MinLength } from "class-validator"
+import { Password, Text, UzPhone } from '../../../common/dto/validators.js';
 
 export class CreateCreatorDto {
-    @ApiProperty()
-    @IsString()
-    @MinLength(3)
-    @MaxLength(20)
-    fullname:string
+    @Text(100, 3)
+    fullname: string;
 
-    @ApiProperty()  
-    @IsPhoneNumber("UZ")
-    phone:string
+    @UzPhone()
+    phone: string;
 
-    @ApiProperty()
-    @MinLength(6)
-    @MaxLength(20)
-    @IsString()
-    password:string
+    @Password()
+    password: string;
 }

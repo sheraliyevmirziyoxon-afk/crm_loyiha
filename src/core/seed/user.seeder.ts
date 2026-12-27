@@ -1,32 +1,50 @@
-import { Injectable, Logger, OnModuleInit } from "@nestjs/common";
-import { PrismaService } from "../database/prisma.service.js";
-import argon from "argon2"
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import argon from 'argon2';
+import { isEmail, isPhoneNumber, length } from 'class-validator';
+import { normalizePhone } from '../../common/dto/validators.js';
+import { PrismaService } from '../database/prisma.service.js';
+
+/** Superadmin yo'q bo'lsa, uni .env dagi ma'lumotlar bilan yaratadi. */
 @Injectable()
 export class UserSeeder implements OnModuleInit {
-    constructor(private prisma: PrismaService) { }
-    async onModuleInit() {
-        const existSuperadmin = await this.prisma.staff.findFirst({
-            where: {
-                phone: "+998945080049"
-            }
-        })
-        if (existSuperadmin) {
-            Logger.log("✅ Superadmin alread exist")
-        } else {
-            await this.prisma.staff.create({
-                data: {
-                    fullname: "Sheraliyev Mirziyoxon",
-                    phone: "+998945080049",
-                    email: "sheraliyevmirziyoxon@gmail.com",
-                    password: await argon.hash("mirziyoxon0049"),
-                    role: "superadmin",
-                    birthdate: new Date("2006-09-15"),
-                    branch_id: null
-                }
-            })
+    private readonly logger = new Logger(UserSeeder.name);
 
-            Logger.log("✅ Superadmin created")
+    constructor(
+        private prisma: PrismaService,
+        private config: ConfigService,
+    ) { }
+
+    async onModuleInit() {
+        const superadmin = await this.prisma.staff.findFirst({ where: { role: 'superadmin' } });
+        if (superadmin) {
+            return;
         }
 
+        const phone = this.config.get<string>('SUPERADMIN_PHONE');
+        const password = this.config.get<string>('SUPERADMIN_PASSWORD');
+        const email = this.config.get<string>('SUPERADMIN_EMAIL');
+        if (!phone || !password || !email) {
+            this.logger.warn('Superadmin was not created: set SUPERADMIN_PHONE, SUPERADMIN_PASSWORD and SUPERADMIN_EMAIL in .env');
+            return;
+        }
+
+        const normalizedPhone = normalizePhone(phone) as string;
+        // Login shu qoidalarni talab qiladi: noto'g'ri qiymat bilan yaratilgan superadmin tizimga kira olmaydi
+        if (!isPhoneNumber(normalizedPhone, 'UZ') || !isEmail(email) || !length(password, 8, 64)) {
+            throw new Error('Check .env: SUPERADMIN_PHONE must be an Uzbek number, SUPERADMIN_EMAIL a valid email and SUPERADMIN_PASSWORD 8 to 64 characters');
+        }
+
+        await this.prisma.staff.create({
+            data: {
+                fullname: this.config.get<string>('SUPERADMIN_FULLNAME') || 'Superadmin',
+                phone: normalizedPhone,
+                email: email.toLowerCase(),
+                password: await argon.hash(password),
+                role: 'superadmin',
+                birthdate: new Date('2000-01-01'),
+            },
+        });
+        this.logger.log('Superadmin created');
     }
 }

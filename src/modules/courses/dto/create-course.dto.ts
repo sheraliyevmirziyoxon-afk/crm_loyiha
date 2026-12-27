@@ -1,28 +1,35 @@
-import { ApiProperty } from "@nestjs/swagger"
-import { IsArray, IsDecimal, IsNumber, IsString } from "class-validator"
+import { ApiProperty } from '@nestjs/swagger';
+import { ArrayNotEmpty, IsInt, IsNumber, Max, Min } from 'class-validator';
+import { IdList, Text, ToNumber } from '../../../common/dto/validators.js';
 
 export class CreateCourseDto {
-    @ApiProperty()
-    @IsString()
-    name: string
+    @Text(100, 2)
+    name: string;
 
-    @ApiProperty()
-    @IsNumber()
-    duration_hours: number
+    /** Bitta darsning davomiyligi, daqiqada */
+    @ApiProperty({ example: 90, description: 'Bitta dars davomiyligi, daqiqada' })
+    @IsInt()
+    @Min(15)
+    @Max(720)
+    duration_minutes: number;
 
-    @ApiProperty()
-    @IsNumber()
-    duration_month: number
+    @ApiProperty({ example: 6 })
+    @IsInt()
+    @Min(1)
+    @Max(60)
+    duration_month: number;
 
-    @ApiProperty()  
-    @IsDecimal()
-    price: number
+    @ApiProperty({ example: 500000 })
+    @ToNumber()
+    @IsNumber({ maxDecimalPlaces: 2 })
+    @Min(0)
+    @Max(1_000_000_000)
+    price: number;
 
-    @ApiProperty()
-    @IsString()
-    description: string
+    @Text(1000)
+    description: string;
 
-    @ApiProperty()
-    @IsArray()
-    branchIds: number[]
+    @IdList()
+    @ArrayNotEmpty()
+    branchIds: number[];
 }

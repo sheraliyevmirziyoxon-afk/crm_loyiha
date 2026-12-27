@@ -1,23 +1,21 @@
-import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from "@nestjs/common";
-import { Reflector } from "@nestjs/core";
+import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import type { Roles } from '../../generated/prisma/enums.js';
 
 @Injectable()
-export class RoleGuard implements CanActivate{
-    constructor(private reflector : Reflector){}
-    async canActivate(context: ExecutionContext): Promise<boolean>{
-        const req = context.switchToHttp().getRequest()
+export class RoleGuard implements CanActivate {
+    constructor(private reflector: Reflector) { }
 
-        let roles = this.reflector.get("roles",context.getHandler())
-
-        if(!roles){
-            return true
+    canActivate(context: ExecutionContext): boolean {
+        const roles = this.reflector.get<Roles[]>('roles', context.getHandler());
+        if (!roles?.length) {
+            return true;
         }
 
-        if(!roles.includes(req.data.role)){
-            throw new ForbiddenException()
+        const { user } = context.switchToHttp().getRequest();
+        if (!roles.includes(user.role)) {
+            throw new ForbiddenException('You do not have permission for this action');
         }
-        // console.log(req.data.role,roles)
         return true;
-
     }
 }

@@ -1,91 +1,80 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete, UseGuards, Req, ParseIntPipe, UseInterceptors, UploadedFile, UnsupportedMediaTypeException } from '@nestjs/common';
-import { StaffService } from './staff.service.js';
+import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Put, Query, UploadedFile } from '@nestjs/common';
+import type { AuthUser } from '../../common/auth/auth-user.js';
+import { Auth } from '../../common/decorators/auth.js';
+import { CurrentUser } from '../../common/decorators/current-user.js';
+import { ListQueryDto } from '../../common/dto/list-query.dto.js';
+import { PhotoUpload } from '../../common/upload/photo-upload.js';
+import { Roles } from '../../generated/prisma/enums.js';
 import { CreateStaffDto } from './dto/create-staff.dto.js';
 import { UpdateStaffDto } from './dto/update-staff.dto.js';
-import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOperation } from '@nestjs/swagger';
-import { RolesGuard } from '../../common/decorators/roles.js';
-import { AuthGuard } from '../../common/guards/auth-guards.js';
-import { Roles } from '../../generated/prisma/enums.js';
-import { RoleGuard } from '../../common/guards/role-guards.js';
-import { FileInterceptor } from '@nestjs/platform-express';
-import { diskStorage } from 'multer';
-import { extname, join } from 'path';
+import { StaffService } from './staff.service.js';
 
-type AuthRequest = Request & { data: any };
-
-
-@ApiBearerAuth()
 @Controller('staff')
 export class StaffController {
     constructor(private readonly staffService: StaffService) { }
 
-    @UseGuards(AuthGuard, RoleGuard)
-    @RolesGuard(Roles.admin, Roles.creator)
-    @ApiOperation({
-        summary:`${Roles.admin} ${Roles.creator}`
-    })
-    @ApiConsumes('multipart/form-data')
-    @ApiBody({
-        schema: {
-            type: 'object',
-            properties: {
-                fullname: { type: 'string' },
-                role: { type: 'string', enum: Object.values(Roles) },
-                phone: { type: 'string' },
-                birthdate: { type: 'string', format: 'date' },
-                email: { type: 'string', format: 'email' },
-                password: { type: 'string' },
-                branch_id: { type: 'number' },
-                photo: { type: 'string', format: 'binary' }
-            }
-
-        }
-    })
-
-    @UseGuards(AuthGuard, RoleGuard)
-    @RolesGuard(Roles.admin, Roles.creator)
+    @Auth(Roles.admin, Roles.creator)
+    @PhotoUpload()
     @Post()
-    @UseInterceptors(FileInterceptor("photo",{
-        storage:diskStorage({
-            destination:join(process.cwd(),"src","uploads"),
-            filename:(req,file,cb) => {
-                const fileName = Date.now() + extname(file.originalname)
-                cb(null,fileName)
-            }
-        }),
-        fileFilter:(req, file, cb) => {
-            const allowFileTypes = ["jpeg", "jpg", "pnj", "svg", "wepb"]
-            if(!allowFileTypes.includes(extname(file.originalname))){
-                cb(new UnsupportedMediaTypeException(), false)
-            }
-
-            cb(null, true)
-        }
-    }))
-
-    @ApiOperation({
-        summary:`${Roles.admin} ${Roles.creator}`
-    })
-    async create(
-        @UploadedFile() file: Express.Multer.File,
-        @Req() req: AuthRequest,
-        @Body() payload: CreateStaffDto
+    create(
+        @Body() payload: CreateStaffDto,
+        @CurrentUser() user: AuthUser,
+        @UploadedFile() file?: Express.Multer.File,
     ) {
-        return this.staffService.create(payload, file.filename , req.data);
+        return this.staffService.create(payload, user, file?.filename);
     }
 
-    @ApiOperation({
-        summary: `${Roles.creator}`
-    })
-    @UseGuards(AuthGuard, RoleGuard)
-    @RolesGuard(Roles.creator)
-    @Get(":branchId")
-    async findAll(
-        @Param("branchId", ParseIntPipe) branchId: number,
-        @Req() req: AuthRequest
+    @Auth(Roles.admin, Roles.creator)
+    @Get(':branchId')
+    findAll(
+        @Param('branchId', ParseIntPipe) branchId: number,
+        @Query() query: ListQueryDto,
+        @CurrentUser() user: AuthUser,
     ) {
-        return this.staffService.findAll(branchId, req.data);
+        return this.staffService.findAll(branchId, query, user);
     }
 
-  
+    @Auth(Roles.admin, Roles.creator)
+    @Get(':branchId/:id')
+    findOne(
+        @Param('branchId', ParseIntPipe) branchId: number,
+        @Param('id', ParseIntPipe) id: number,
+        @CurrentUser() user: AuthUser,
+    ) {
+        return this.staffService.findOne(branchId, id, user);
+    }
+
+    /** Admin faqat o'z ma'lumotini o'zgartira oladi. */
+    @Auth(Roles.admin, Roles.creator)
+    @PhotoUpload()
+    @Put(':branchId/:id')
+    update(
+        @Param('branchId', ParseIntPipe) branchId: number,
+        @Param('id', ParseIntPipe) id: number,
+        @Body() payload: UpdateStaffDto,
+        @CurrentUser() user: AuthUser,
+        @UploadedFile() file?: Express.Multer.File,
+    ) {
+        return this.staffService.update(branchId, id, payload, user, file?.filename);
+    }
+
+    @Auth(Roles.creator)
+    @Delete(':branchId/:id')
+    remove(
+        @Param('branchId', ParseIntPipe) branchId: number,
+        @Param('id', ParseIntPipe) id: number,
+        @CurrentUser() user: AuthUser,
+    ) {
+        return this.staffService.remove(branchId, id, user);
+    }
+
+    @Auth(Roles.creator)
+    @Patch(':branchId/:id/restore')
+    restore(
+        @Param('branchId', ParseIntPipe) branchId: number,
+        @Param('id', ParseIntPipe) id: number,
+        @CurrentUser() user: AuthUser,
+    ) {
+        return this.staffService.restore(branchId, id, user);
+    }
 }

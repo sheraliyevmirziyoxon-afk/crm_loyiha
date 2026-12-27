@@ -1,68 +1,74 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete, Req, UseGuards, ParseIntPipe, Put } from '@nestjs/common';
-import { CoursesService } from './courses.service.js';
+import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import type { AuthUser } from '../../common/auth/auth-user.js';
+import { Auth } from '../../common/decorators/auth.js';
+import { CurrentUser } from '../../common/decorators/current-user.js';
+import { ListQueryDto } from '../../common/dto/list-query.dto.js';
+import { Roles } from '../../generated/prisma/enums.js';
 import { CreateCourseDto } from './dto/create-course.dto.js';
 import { UpdateCourseDto } from './dto/update-course.dto.js';
-import { ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
-import { RolesGuard } from '../../common/decorators/roles.js';
-import { Roles } from '../../generated/prisma/enums.js';
-import { AuthGuard } from '../../common/guards/auth-guards.js';
-import { RoleGuard } from '../../common/guards/role-guards.js';
-type AuthRequest = Request & { data: any };
+import { CoursesService } from './courses.service.js';
 
-@ApiBearerAuth()
 @Controller('courses')
 export class CoursesController {
     constructor(private readonly coursesService: CoursesService) { }
 
-
-    @ApiOperation({
-        summary: `${Roles.admin}, ${Roles.creator}`
-    })
-    @UseGuards(AuthGuard, RoleGuard)
-    @RolesGuard(Roles.admin, Roles.creator)
+    @Auth(Roles.admin, Roles.creator)
     @Post()
-    async create(
-        @Req() req: AuthRequest,
-        @Body() payload: CreateCourseDto
+    create(
+        @Body() payload: CreateCourseDto,
+        @CurrentUser() user: AuthUser,
     ) {
-        return this.coursesService.create(payload, req.data);
+        return this.coursesService.create(payload, user);
     }
 
-
-
-    @ApiOperation({
-        summary: `${Roles.admin}, ${Roles.creator}`
-    })
-    @UseGuards(AuthGuard, RoleGuard)
-    @RolesGuard(Roles.admin, Roles.creator)
-    @Get(":branchId")
-    async findAll(
-        @Req() req: AuthRequest,
-        @Param('branchId', ParseIntPipe) branchId: number
+    @Auth(Roles.admin, Roles.creator)
+    @Get(':branchId')
+    findAll(
+        @Param('branchId', ParseIntPipe) branchId: number,
+        @Query() query: ListQueryDto,
+        @CurrentUser() user: AuthUser,
     ) {
-        return this.coursesService.findAll(req.data, branchId);
+        return this.coursesService.findAll(branchId, query, user);
     }
 
+    @Auth(Roles.admin, Roles.creator)
+    @Get(':branchId/:id')
+    findOne(
+        @Param('branchId', ParseIntPipe) branchId: number,
+        @Param('id', ParseIntPipe) id: number,
+        @CurrentUser() user: AuthUser,
+    ) {
+        return this.coursesService.findOne(branchId, id, user);
+    }
 
-    // @Put(':id')
-    // update(
-    //     @Req() req: AuthRequest,
-    //     @Param('id', ParseIntPipe) id: number,
-    //     @Body() payload: UpdateCourseDto
-    // ) {
-    //     return this.coursesService.update(id, payload, req.data);
-    // }
+    @Auth(Roles.admin, Roles.creator)
+    @Put(':branchId/:id')
+    update(
+        @Param('branchId', ParseIntPipe) branchId: number,
+        @Param('id', ParseIntPipe) id: number,
+        @Body() payload: UpdateCourseDto,
+        @CurrentUser() user: AuthUser,
+    ) {
+        return this.coursesService.update(branchId, id, payload, user);
+    }
 
+    @Auth(Roles.admin, Roles.creator)
+    @Delete(':branchId/:id')
+    remove(
+        @Param('branchId', ParseIntPipe) branchId: number,
+        @Param('id', ParseIntPipe) id: number,
+        @CurrentUser() user: AuthUser,
+    ) {
+        return this.coursesService.remove(branchId, id, user);
+    }
 
-
-    // @Delete(':id')
-    // remove(
-    //     @Req() req: AuthRequest,
-    //     @Param('id', ParseIntPipe) id: number,
-    //     @Body('branchIds') branchIds: number[]
-    // ) {
-    //     return this.coursesService.remove(id, branchIds, req.data);
-    // }
-
-
+    @Auth(Roles.admin, Roles.creator)
+    @Patch(':branchId/:id/restore')
+    restore(
+        @Param('branchId', ParseIntPipe) branchId: number,
+        @Param('id', ParseIntPipe) id: number,
+        @CurrentUser() user: AuthUser,
+    ) {
+        return this.coursesService.restore(branchId, id, user);
+    }
 }

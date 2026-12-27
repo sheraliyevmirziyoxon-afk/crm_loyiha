@@ -1,79 +1,54 @@
-import { Controller, Get, Post, Body, Param, Delete, Req, UseGuards, Put, ParseIntPipe } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import type { AuthUser } from '../../common/auth/auth-user.js';
+import { Auth } from '../../common/decorators/auth.js';
+import { CurrentUser } from '../../common/decorators/current-user.js';
+import { ListQueryDto } from '../../common/dto/list-query.dto.js';
+import { Roles } from '../../generated/prisma/enums.js';
 import { BranchesService } from './branches.service.js';
 import { CreateBranchDto } from './dto/create-branch.dto.js';
 import { UpdateBranchDto } from './dto/update-branch.dto.js';
-import { AuthGuard } from '../../common/guards/auth-guards.js';
-import { RoleGuard } from '../../common/guards/role-guards.js';
-import { Roles } from '../../generated/prisma/enums.js';
-import { RolesGuard } from '../../common/decorators/roles.js';
-import { ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
-import type { Request } from 'express';
 
-type AuthRequest = Request & { data: any };
-
-@ApiBearerAuth()
 @Controller('branches')
 export class BranchesController {
     constructor(private readonly branchesService: BranchesService) { }
 
-    @ApiOperation({
-        summary: `${Roles.creator}`
-    })
-    @UseGuards(AuthGuard, RoleGuard)
-    @RolesGuard(Roles.creator)
-    @Post()
-    async create(
-        @Req() req: AuthRequest,
-        @Body() payload: CreateBranchDto
-    ) {
-        return this.branchesService.create(payload, req.data);
-    }
-
-    @ApiOperation({
-        summary: `${Roles.creator}`
-    })
-    @UseGuards(AuthGuard, RoleGuard)
-    @RolesGuard(Roles.creator)
+    @Auth(Roles.creator)
     @Get()
-    async getAllBranches(@Req() req: AuthRequest) {
-        return this.branchesService.getAllBranches(req.data);
+    findAll(@Query() query: ListQueryDto, @CurrentUser() user: AuthUser) {
+        return this.branchesService.findAll(query, user);
     }
 
+    @Auth(Roles.creator)
+    @Get(':branchId')
+    findOne(@Param('branchId', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+        return this.branchesService.findOne(id, user);
+    }
 
+    @Auth(Roles.creator)
+    @Post()
+    create(@Body() payload: CreateBranchDto, @CurrentUser() user: AuthUser) {
+        return this.branchesService.create(payload, user);
+    }
 
-    @ApiOperation({
-        summary: `${Roles.creator}`
-    })
-    @UseGuards(AuthGuard, RoleGuard)
-    @RolesGuard(Roles.creator)
-    @Put(':centerId')
-    async update(
-        @Req() req: AuthRequest,
-        @Param('centerId', ParseIntPipe) centerId: number,
-        @Body() payload: UpdateBranchDto
+    @Auth(Roles.creator)
+    @Put(':branchId')
+    update(
+        @Param('branchId', ParseIntPipe) id: number,
+        @Body() payload: UpdateBranchDto,
+        @CurrentUser() user: AuthUser,
     ) {
-        return this.branchesService.update(centerId, payload, req.data);
+        return this.branchesService.update(id, payload, user);
     }
 
-
-    @ApiOperation({
-        summary: `${Roles.creator}`
-    })
-    @UseGuards(AuthGuard, RoleGuard)
-    @RolesGuard(Roles.creator)
-    @Delete(':centerId')
-    async delete(
-        @Req() req: AuthRequest,
-        @Param('centerId', ParseIntPipe) centerId: number
-    ) {
-        return this.branchesService.delete(centerId, req.data);
+    @Auth(Roles.creator)
+    @Delete(':branchId')
+    remove(@Param('branchId', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+        return this.branchesService.remove(id, user);
     }
 
-
-    //   @Get(':id')
-    //   findOne(@Param('id') id: string) {
-    //     return this.branchesService.findOne(+id);
-    //   }
-
-
+    @Auth(Roles.creator)
+    @Patch(':branchId/restore')
+    restore(@Param('branchId', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+        return this.branchesService.restore(id, user);
+    }
 }

@@ -1,20 +1,12 @@
-import { ApiProperty } from "@nestjs/swagger";
-import { IsNumber, IsPhoneNumber, IsString, MaxLength, MinLength } from "class-validator";
+import { Text, UzPhone } from '../../../common/dto/validators.js';
 
 export class CreateBranchDto {
-    @ApiProperty()
-    @IsString()
-    @MinLength(3)
-    @MaxLength(20)
+    @Text(50, 3)
     name: string;
 
-
-    @ApiProperty()
-    @IsPhoneNumber("UZ")
+    @UzPhone()
     phone: string;
 
-    @ApiProperty()
-    @IsString()
-    adress: string
-
+    @Text(200, 3)
+    address: string;
 }

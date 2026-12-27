@@ -1,57 +1,36 @@
-import { ApiProperty } from "@nestjs/swagger"
-import { IsArray, IsDateString, IsEmail, IsEnum, IsInt, IsNumber, IsOptional, IsPhoneNumber, IsString, MaxLength, MinLength } from "class-validator"
-import { Gender, Roles } from "../../../generated/prisma/enums.js"
-import { Transform, Type } from "class-transformer"
+import { ApiProperty } from '@nestjs/swagger';
+import { IsEnum, IsOptional } from 'class-validator';
+import { Birthdate, Email, Id, IdList, Password, Text, UzPhone } from '../../../common/dto/validators.js';
+import { Gender } from '../../../generated/prisma/enums.js';
 
 export class CreateTeacherDto {
-    @ApiProperty()
-    @IsString()
-    fullname: string
+    @Text(100, 3)
+    fullname: string;
 
-    @ApiProperty()
-    @IsPhoneNumber("UZ")
-    phone: string
+    @UzPhone()
+    phone: string;
 
-    @ApiProperty()
-    @IsDateString()
-    birthdate: Date
+    @Email()
+    email: string;
 
-    @ApiProperty()
+    @Birthdate()
+    birthdate: string;
+
+    @ApiProperty({ enum: Gender })
     @IsEnum(Gender)
-    gender: Gender
+    gender: Gender;
 
-    @ApiProperty()
-    @IsEmail()
-    email: string
+    @Password()
+    password: string;
 
-    @ApiProperty()
-    @IsString()
-    @MinLength(6)
-    @MaxLength(20)
-    password: string
+    @Id()
+    branch_id: number;
 
-    @ApiProperty({
-        type: [Number],
-        required: false,
-        example: [1, 2, 3]
-    })
-    @IsArray()
     @IsOptional()
-    @Transform(({ value }) => {
-        if (value === undefined || value === null || value === "") {
-            return undefined;
-        }
+    @IdList()
+    @ApiProperty({ required: false, type: [Number], example: [1, 2] })
+    groupIds?: number[];
 
-        const result = Array.isArray(value)
-            ? value
-            : String(value).split(",");
-
-        return result.map((item) => Number(String(item).trim()));
-    })
-    groupIds?: number[]
-
-    @ApiProperty()
-    @Type(() => Number)
-    @IsNumber()
-    branch_id: number
+    @ApiProperty({ type: 'string', format: 'binary', required: false })
+    photo?: unknown;
 }

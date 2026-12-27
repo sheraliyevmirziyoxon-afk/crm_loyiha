@@ -1,85 +1,75 @@
-import { Controller, Get, Req, Post, Body, Patch, Param, Delete, UseGuards, ParseIntPipe, Put } from '@nestjs/common';
-import { RoomsService } from './rooms.service.js';
+import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import type { AuthUser } from '../../common/auth/auth-user.js';
+import { Auth } from '../../common/decorators/auth.js';
+import { CurrentUser } from '../../common/decorators/current-user.js';
+import { ListQueryDto } from '../../common/dto/list-query.dto.js';
+import { Roles } from '../../generated/prisma/enums.js';
 import { CreateRoomDto } from './dto/create-room.dto.js';
 import { UpdateRoomDto } from './dto/update-room.dto.js';
-import { ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
-import { RolesGuard } from '../../common/decorators/roles.js';
-import { AuthGuard } from '../../common/guards/auth-guards.js';
-import { RoleGuard } from '../../common/guards/role-guards.js';
-import { Roles } from '../../generated/prisma/enums.js';
-import type { Request } from 'express';
+import { RoomsService } from './rooms.service.js';
 
-type AuthRequest = Request & { data: any };
-
-@ApiBearerAuth()
 @Controller('rooms')
 export class RoomsController {
     constructor(private readonly roomsService: RoomsService) { }
 
-    @ApiOperation({
-        summary: `${Roles.admin}, ${Roles.creator}`
-    })
-    @UseGuards(AuthGuard, RoleGuard)
-    @RolesGuard(Roles.admin, Roles.creator)
-    @Post(":branchId")
+    @Auth(Roles.admin, Roles.creator)
+    @Post(':branchId')
     create(
-        @Req() req: AuthRequest,
-        @Param("branchId", ParseIntPipe) branchId: number,
-        @Body() payload: CreateRoomDto
+        @Param('branchId', ParseIntPipe) branchId: number,
+        @Body() payload: CreateRoomDto,
+        @CurrentUser() user: AuthUser,
     ) {
-        return this.roomsService.create(payload, branchId, req.data);
+        return this.roomsService.create(branchId, payload, user);
     }
 
-    @ApiOperation({
-        summary: `${Roles.admin}, ${Roles.creator}`
-    })
-    @UseGuards(AuthGuard, RoleGuard)
-    @RolesGuard(Roles.admin, Roles.creator)
-    @Get(":branchId")
-    findAll(@Req() req: AuthRequest,
-        @Param("branchId", ParseIntPipe) branchId: number,
+    @Auth(Roles.admin, Roles.creator)
+    @Get(':branchId')
+    findAll(
+        @Param('branchId', ParseIntPipe) branchId: number,
+        @Query() query: ListQueryDto,
+        @CurrentUser() user: AuthUser,
     ) {
-        return this.roomsService.findAll(branchId, req.data);
+        return this.roomsService.findAll(branchId, query, user);
     }
 
-
-
-    @ApiOperation({
-        summary: `${Roles.admin}, ${Roles.creator}`
-    })
-    @UseGuards(AuthGuard, RoleGuard)
-    @RolesGuard(Roles.admin, Roles.creator)
-    @Put(':branchId/:id')
-    update(
-        @Req() req: AuthRequest,
+    @Auth(Roles.admin, Roles.creator)
+    @Get(':branchId/:id')
+    findOne(
         @Param('branchId', ParseIntPipe) branchId: number,
         @Param('id', ParseIntPipe) id: number,
-        @Body() payload: UpdateRoomDto
+        @CurrentUser() user: AuthUser,
     ) {
-        console.log(req.data)
-        return this.roomsService.update(id, branchId, payload, req.data);
+        return this.roomsService.findOne(branchId, id, user);
     }
 
+    @Auth(Roles.admin, Roles.creator)
+    @Put(':branchId/:id')
+    update(
+        @Param('branchId', ParseIntPipe) branchId: number,
+        @Param('id', ParseIntPipe) id: number,
+        @Body() payload: UpdateRoomDto,
+        @CurrentUser() user: AuthUser,
+    ) {
+        return this.roomsService.update(branchId, id, payload, user);
+    }
 
-
-    @ApiOperation({
-        summary: `${Roles.admin}, ${Roles.creator}`
-    })
-    @UseGuards(AuthGuard, RoleGuard)
-    @RolesGuard(Roles.admin, Roles.creator)
+    @Auth(Roles.admin, Roles.creator)
     @Delete(':branchId/:id')
     remove(
-        @Req() req: AuthRequest,
         @Param('branchId', ParseIntPipe) branchId: number,
-        @Param('id', ParseIntPipe) id: number
+        @Param('id', ParseIntPipe) id: number,
+        @CurrentUser() user: AuthUser,
     ) {
-        return this.roomsService.remove(id, branchId, req.data);
+        return this.roomsService.remove(branchId, id, user);
     }
 
-    //   @Get(':id')
-    //   findOne(@Param('id') id: string) {
-    //     return this.roomsService.findOne(+id);
-    //   }
-
-
+    @Auth(Roles.admin, Roles.creator)
+    @Patch(':branchId/:id/restore')
+    restore(
+        @Param('branchId', ParseIntPipe) branchId: number,
+        @Param('id', ParseIntPipe) id: number,
+        @CurrentUser() user: AuthUser,
+    ) {
+        return this.roomsService.restore(branchId, id, user);
+    }
 }
