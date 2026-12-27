@@ -44,3 +44,8 @@ TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/crm_test pnpm te
 ```
 
 E2e testlar bazani **tozalaydi**, shuning uchun nomida `test` bor alohida baza talab qilinadi. Redis ham ishlab turishi kerak.
+
+## Superadmin parolini tiklash
+
+Superadmin faqat birinchi ishga tushishda `.env` dan yaratiladi, keyin `.env` dagi parol o'z-o'zidan qo'llanmaydi.
+Parol unutilgan bo'lsa, `.env` dagi `SUPERADMIN_PASSWORD` ga yangisini yozing va `pnpm superadmin:reset` ni ishga tushiring. Buyruq login telefonini ham ko'rsatadi.
