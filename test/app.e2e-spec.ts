@@ -47,7 +47,7 @@ const courseData = (branchId: number, extra: object = {}) => ({
 async function makeCenter(superadmin: string) {
     const centerId = await id(call('post', '/centers', superadmin, { name: `Center ${++counter}` }));
     const creatorPhone = phone();
-    await call('post', `/creators/${centerId}`, superadmin, { fullname: 'Creator', phone: creatorPhone, password: PASSWORD }).expect(201);
+    await call('post', `/creators/${centerId}`, superadmin, { fullname: 'Creator', phone: creatorPhone, email: 'creator@example.com', gender: 'female', password: PASSWORD }).expect(201);
     const creator = await login(creatorPhone, PASSWORD, '/auth/login/creator');
     const branchId = await id(call('post', '/branches', creator, { name: `Branch ${counter}`, phone: phone(), address: 'Tashkent' }));
     const adminData = staffData(branchId);
@@ -130,7 +130,7 @@ describe('parolni tiklash', () => {
         const data = staffData(a.branchId);
         staffPhone = data.phone;
         const staffId = await id(call('post', '/staff', a.creator, data));
-        otpKey = `otp:${staffId}`;
+        otpKey = `otp:staff:${staffId}`;
         await app.get(RedisService).del(otpKey, `${otpKey}:hourly`);
         sentCodes = [];
     });
@@ -198,6 +198,104 @@ describe('parolni tiklash', () => {
     });
 });
 
+describe('creator parolini tiklash', () => {
+    it("kod creator emailiga boradi va xodim hisobiga ta'sir qilmaydi", async () => {
+        const c = await makeCenter(superadmin);
+        // Shu raqamli xodim ham bor: har bir hisob faqat o'z turi bilan tiklanadi
+        await call('post', '/staff', c.creator, staffData(c.branchId, { phone: c.creatorPhone })).expect(201);
+        const creator = await prisma.creators.findFirstOrThrow({ where: { center_id: c.centerId } });
+        const redis = app.get(RedisService);
+        await redis.del(`otp:creator:${creator.id}`, `otp:creator:${creator.id}:hourly`);
+        const spy = vi.spyOn(app.get(EmailService), 'sendOtp');
+        sentCodes = [];
+        const body = { phone: c.creatorPhone, type: 'creator' };
+        await call('post', '/auth/send/otp', undefined, body).expect(200);
+        expect(spy.mock.calls[0][0]).toBe('creator@example.com');
+        spy.mockRestore();
+
+        const reset = { phone: c.creatorPhone, code: sentCodes[0], newPassword: 'after-reset' };
+        await call('patch', '/auth/forget/password', undefined, reset).expect(400);
+        await call('patch', '/auth/forget/password', undefined, { ...reset, type: 'creator' }).expect(200);
+        await login(c.creatorPhone, 'after-reset', '/auth/login/creator');
+        await login(c.creatorPhone);
+        await call('post', '/auth/send/otp', undefined, { ...body, type: 'teacher' }).expect(400);
+    });
+
+    it("emaili yo'q eski hisob ham odatdagi javobni oladi, kod yuborilmaydi", async () => {
+        const c = await makeCenter(superadmin);
+        await prisma.creators.updateMany({ where: { center_id: c.centerId }, data: { email: null } });
+        sentCodes = [];
+        const known = await call('post', '/auth/send/otp', undefined, { phone: c.creatorPhone, type: 'creator' }).expect(200);
+        const unknown = await call('post', '/auth/send/otp', undefined, { phone: phone(), type: 'creator' }).expect(200);
+        expect(known.body).toEqual(unknown.body);
+        expect(sentCodes).toHaveLength(0);
+    });
+});
+
+describe('profil', () => {
+    it('hamma rol bitta API orqali yangilaydi, faqat yuborilgan maydon oʻzgaradi', async () => {
+        const c = await makeCenter(superadmin);
+        for (const token of [superadmin, c.creator, c.admin]) {
+            const old = (await call('get', '/auth/me', token).expect(200)).body.data;
+            const { body } = await call('patch', '/auth/me', token, { fullname: 'Yangi Ism', gender: 'female' }).expect(200);
+            expect(body.data).toEqual({ ...old, fullname: 'Yangi Ism', gender: 'female' });
+            expect(body.data.password).toBeUndefined();
+        }
+        await call('patch', '/auth/me', undefined, { fullname: 'Yangi Ism' }).expect(401);
+    });
+
+    it('telefon va email joriy parol bilan almashadi', async () => {
+        const c = await makeCenter(superadmin);
+        for (const [token, path] of [[c.creator, '/auth/login/creator'], [c.admin, '/auth/login']]) {
+            const next = { phone: phone(), email: 'Yangi@Example.com' };
+            await call('patch', '/auth/me', token, next).expect(400);
+            await call('patch', '/auth/me', token, { ...next, currentPassword: 'wrong' }).expect(400);
+            const { body } = await call('patch', '/auth/me', token, { ...next, currentPassword: PASSWORD }).expect(200);
+            expect(body.data).toMatchObject({ phone: next.phone, email: 'yangi@example.com' });
+            await login(next.phone, PASSWORD, path);
+            // O'zgarmagan qiymat uchun parol so'ralmaydi
+            await call('patch', '/auth/me', token, next).expect(200);
+        }
+        await call('patch', '/auth/me', c.admin, { phone: a.adminData.phone, currentPassword: PASSWORD }).expect(409);
+    });
+
+    it("noto'g'ri qiymat o'tmaydi, rol, parol va filial o'zgarmaydi", async () => {
+        const c = await makeCenter(superadmin);
+        for (const bad of [{ gender: 'x' }, { gender: null }, { email: 'x' }, { phone: '123' }, { fullname: '' }]) {
+            await call('patch', '/auth/me', c.admin, { ...bad, currentPassword: PASSWORD }).expect(400);
+        }
+        await call('patch', '/auth/me', c.admin, { role: 'superadmin', password: 'hacked-password', branch_id: a.branchId, status: 'inactive' }).expect(200);
+        const staff = await prisma.staff.findUniqueOrThrow({ where: { id: c.adminId } });
+        expect(staff).toMatchObject({ role: 'admin', branch_id: c.branchId, status: 'active' });
+        await login(c.adminData.phone);
+    });
+
+    it('rasm almashganda eskisi oʻchadi, parallel soʻrovda ham ortiqcha fayl qolmaydi', async () => {
+        const c = await makeCenter(superadmin);
+        const upload = () => call('patch', '/auth/me', c.creator).attach('photo', PNG, { filename: 'x.png', contentType: 'image/png' }).expect(200);
+        const before = readdirSync(UPLOADS_DIR).length;
+        await upload();
+        await Promise.all([upload(), upload(), upload()]);
+        expect(readdirSync(UPLOADS_DIR).length).toBe(before + 1);
+        const { body } = await call('get', '/auth/me', c.creator).expect(200);
+        expect(existsSync(join(UPLOADS_DIR, body.data.photo))).toBe(true);
+        const { removePhoto } = await import('../src/common/upload/photo-upload.js');
+        await removePhoto(body.data.photo);
+    });
+
+    it('email va jins yaratishda majburiy', async () => {
+        const centerId = await id(call('post', '/centers', superadmin, { name: `Center ${++counter}` }));
+        const creator = { fullname: 'Creator', phone: phone(), email: 'c@example.com', gender: 'male', password: PASSWORD };
+        for (const field of ['email', 'gender']) {
+            await call('post', `/creators/${centerId}`, superadmin, { ...creator, [field]: undefined }).expect(400);
+            await call('post', '/staff', a.creator, staffData(a.branchId, { [field]: undefined })).expect(400);
+            for (const path of ['/teachers', '/students']) {
+                await call('post', path, a.admin, person(a.branchId, { [field]: undefined })).expect(400);
+            }
+        }
+    });
+});
+
 describe('centers va creators', () => {
     it("CRUD, takroriy nom va o'chirilganini tiklash", async () => {
         const name = `Center ${++counter}`;
@@ -214,7 +312,7 @@ describe('centers va creators', () => {
 
     it("creator markaz bo'yicha o'chiriladi va darhol chiqib ketadi", async () => {
         const c = await makeCenter(superadmin);
-        await call('post', `/creators/${c.centerId}`, superadmin, { fullname: 'Second', phone: phone(), password: PASSWORD }).expect(409);
+        await call('post', `/creators/${c.centerId}`, superadmin, { fullname: 'Second', phone: phone(), email: 'second@example.com', gender: 'male', password: PASSWORD }).expect(409);
         await call('put', `/creators/${c.centerId}`, superadmin, { phone: a.creatorPhone }).expect(409);
         await call('delete', `/creators/${c.centerId}`, superadmin).expect(200);
         await call('get', '/branches', c.creator).expect(401);
@@ -332,10 +430,10 @@ describe('staff', () => {
         await call('post', '/staff', b.creator, staffData(b.branchId, { phone: a.adminData.phone })).expect(409);
     });
 
-    it("admin faqat o'zini o'zgartiradi, o'chirish creator'niki", async () => {
+    it("xodimni faqat creator o'zgartiradi va o'chiradi", async () => {
         const other = await id(call('post', '/staff', a.admin, staffData(a.branchId)));
         await call('put', `/staff/${a.branchId}/${other}`, a.admin, { password: 'stolen-password' }).expect(403);
-        await call('put', `/staff/${a.branchId}/${a.adminId}`, a.admin, { fullname: 'New Name' }).expect(200);
+        await call('put', `/staff/${a.branchId}/${a.adminId}`, a.admin, { fullname: 'New Name' }).expect(403);
         await call('delete', `/staff/${a.branchId}/${other}`, a.admin).expect(403);
         await call('put', `/staff/${a.branchId}/${other}`, a.creator, { fullname: 'By Creator' }).expect(200);
         await call('delete', `/staff/${a.branchId}/${other}`, a.creator).expect(200);
@@ -553,7 +651,7 @@ describe("arxiv va butunlay o'chirish", () => {
 
     it("creator o'chirilsa markazga yangisi qo'shiladi", async () => {
         const c = await makeCenter(superadmin);
-        const creator = { fullname: 'New Creator', phone: c.creatorPhone, password: PASSWORD };
+        const creator = { fullname: 'New Creator', phone: c.creatorPhone, email: 'new@example.com', gender: 'male', password: PASSWORD };
         await call('delete', `/creators/${c.centerId}`, superadmin).expect(200);
         await call('post', `/creators/${c.centerId}`, superadmin, creator).expect(409);
         await call('delete', `/creators/${c.centerId}`, superadmin).expect(200);

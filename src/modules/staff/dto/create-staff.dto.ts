@@ -1,7 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { IsIn } from 'class-validator';
-import { Birthdate, Email, Id, Password, Text, UzPhone } from '../../../common/dto/validators.js';
-import { Roles } from '../../../generated/prisma/enums.js';
+import { Birthdate, Email, GenderField, Id, Password, Text, UzPhone } from '../../../common/dto/validators.js';
+import { Gender, Roles } from '../../../generated/prisma/enums.js';
 
 /** superadmin va creator bu yerdan berilmaydi; teacher va student'ning o'z modullari bor. */
 const STAFF_ROLES = [Roles.admin] as const;
@@ -19,6 +19,9 @@ export class CreateStaffDto {
 
     @Birthdate()
     birthdate: string;
+
+    @GenderField()
+    gender: Gender;
 
     @Email()
     email: string;

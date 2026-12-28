@@ -3,13 +3,16 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import argon from 'argon2';
 import { createHmac, randomInt, timingSafeEqual } from 'crypto';
-import type { AuthUser, TokenPayload } from '../../common/auth/auth-user.js';
+import type { AccountType, AuthUser, TokenPayload } from '../../common/auth/auth-user.js';
 import { EmailService } from '../../common/email/email.service.js';
 import { RedisService } from '../../common/redis/redis.service.js';
+import { removePhoto } from '../../common/upload/photo-upload.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
+import { Prisma } from '../../generated/prisma/client.js';
 import type { Roles } from '../../generated/prisma/enums.js';
 import { LoginDto } from './dto/login.dto.js';
 import { ChangePasswordDto, ForgetPasswordDto, SendOtpDto } from './dto/password.dto.js';
+import { UpdateProfileDto } from './dto/update-profile.dto.js';
 
 const OTP_TTL_SECONDS = 120;
 const OTP_MAX_ATTEMPTS = 5;
@@ -32,18 +35,12 @@ export class AuthService implements OnModuleInit {
         this.dummyHash = await argon.hash('unknown-account');
     }
 
-    async login({ phone, password }: LoginDto) {
-        const staff = await this.findActiveStaff(phone);
-        await this.verifyPassword(staff?.password, password);
-        return this.loginResult({ id: staff!.id, type: 'staff' }, staff!.role);
+    login(payload: LoginDto) {
+        return this.loginAs('staff', payload);
     }
 
-    async loginCreator({ phone, password }: LoginDto) {
-        const creator = await this.prisma.creators.findFirst({
-            where: { phone, status: 'active', center: { status: 'active' } },
-        });
-        await this.verifyPassword(creator?.password, password);
-        return this.loginResult({ id: creator!.id, type: 'creator' }, creator!.role);
+    loginCreator(payload: LoginDto) {
+        return this.loginAs('creator', payload);
     }
 
     async me(user: AuthUser) {
@@ -51,54 +48,84 @@ export class AuthService implements OnModuleInit {
             ? await this.prisma.creators.findUniqueOrThrow({
                 where: { id: user.id },
                 select: {
-                    id: true, fullname: true, phone: true, role: true, created_at: true,
+                    id: true, fullname: true, phone: true, email: true, gender: true, photo: true, role: true, created_at: true,
                     center: { select: { id: true, name: true } },
                 },
             })
             : await this.prisma.staff.findUniqueOrThrow({
                 where: { id: user.id },
                 select: {
-                    id: true, fullname: true, phone: true, email: true, photo: true, birthdate: true, role: true, created_at: true,
+                    id: true, fullname: true, phone: true, email: true, gender: true, photo: true, birthdate: true, role: true, created_at: true,
                     branch: { select: { id: true, name: true, center: { select: { id: true, name: true } } } },
                 },
             });
         return { success: true, data };
     }
 
-    async changePassword({ oldPassword, newPassword }: ChangePasswordDto, user: AuthUser) {
-        const where = { id: user.id };
-        const account = user.type === 'creator'
-            ? await this.prisma.creators.findUniqueOrThrow({ where })
-            : await this.prisma.staff.findUniqueOrThrow({ where });
+    async updateMe({ currentPassword, ...profile }: UpdateProfileDto, user: AuthUser, photo?: string) {
+        // Telefon - login, email esa parolni tiklash yo'li: o'g'irlangan token bilan hisobni egallab bo'lmasin
+        if (profile.phone !== undefined || profile.email !== undefined) {
+            const { password, phone, email } = await this.findAccount(user);
+            const changed = (profile.phone !== undefined && profile.phone !== phone)
+                || (profile.email !== undefined && profile.email !== email);
+            if (changed && !(currentPassword && await argon.verify(password, currentPassword))) {
+                throw new BadRequestException('Current password is required to change phone or email');
+            }
+        }
 
+        const data = {
+            fullname: profile.fullname,
+            phone: profile.phone,
+            email: profile.email,
+            gender: profile.gender,
+            photo,
+        };
+        const table = Prisma.raw(user.type === 'creator' ? '"Creators"' : '"Staff"');
+        const oldPhoto = await this.prisma.$transaction(async (tx) => {
+            // Qulf: ikki parallel so'rovda almashtirilgan rasmlarning hech biri diskda qolib ketmaydi
+            const [current] = await tx.$queryRaw<{ photo: string | null }[]>`SELECT photo FROM ${table} WHERE id = ${user.id} FOR UPDATE`;
+            const where = { id: user.id };
+            if (user.type === 'creator') {
+                await tx.creators.update({ where, data });
+            } else {
+                await tx.staff.update({ where, data });
+            }
+            return current.photo;
+        });
+        if (photo) {
+            await removePhoto(oldPhoto);
+        }
+        return { ...(await this.me(user)), message: 'Profile updated' };
+    }
+
+    async changePassword({ oldPassword, newPassword }: ChangePasswordDto, user: AuthUser) {
+        const account = await this.findAccount(user);
         if (!await argon.verify(account.password, oldPassword)) {
             throw new BadRequestException('Old password is wrong');
         }
-
-        const data = { password: await argon.hash(newPassword) };
-        if (user.type === 'creator') {
-            await this.prisma.creators.update({ where, data });
-        } else {
-            await this.prisma.staff.update({ where, data });
-        }
+        await this.setPassword(user, newPassword);
         return { success: true, message: 'Password successfully updated' };
     }
 
     /** Javob doim bir xil: raqam tizimda bor-yo'qligini bilib bo'lmaydi. */
-    async sendOtp({ phone }: SendOtpDto) {
+    async sendOtp({ phone, type }: SendOtpDto) {
         // Hisob qidirilishidan oldin: Redis ishlamasa, bor va yo'q raqam bir xil 503 oladi
         await this.redis.assertAvailable();
-        const staff = await this.findActiveStaff(phone);
+        const account = await this.findActive(type, phone);
+        const email = account?.email;
+        if (account && !email) {
+            this.logger.warn(`OTP was not sent: ${type} ${account.id} has no email`);
+        }
 
-        if (staff && await this.canSendOtp(staff.id)) {
+        if (account && email && await this.canSendOtp(this.otpKey(type, account.id))) {
             const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
-            const key = this.otpKey(staff.id);
-            const hash = this.hashOtp(staff.id, code);
+            const key = this.otpKey(type, account.id);
+            const hash = this.hashOtp(key, code);
 
             // NX: kod hali amalda bo'lsa, yangisi yuborilmaydi
             if (await this.redis.setIfAbsent(key, hash, OTP_TTL_SECONDS)) {
                 // Kutilmaydi, aks holda javob vaqti raqam borligini bildirib qo'yadi
-                this.emailService.sendOtp(staff.email, code).catch(async (error) => {
+                this.emailService.sendOtp(email, code).catch(async (error) => {
                     this.logger.error(`OTP email failed: ${error.message}`);
                     // Xat kech qaytgan bo'lsa, o'rnida yangi kod turgan bo'lishi mumkin: unga tegilmaydi
                     await this.redis.deleteIfEquals(key, hash).catch(() => undefined);
@@ -112,22 +139,22 @@ export class AuthService implements OnModuleInit {
         };
     }
 
-    async resetPassword({ phone, code, newPassword }: ForgetPasswordDto) {
+    async resetPassword({ phone, type, code, newPassword }: ForgetPasswordDto) {
         const invalid = () => new BadRequestException('Code is wrong or expired');
         await this.redis.assertAvailable();
 
-        const staff = await this.findActiveStaff(phone);
-        if (!staff) {
+        const account = await this.findActive(type, phone);
+        if (!account) {
             throw invalid();
         }
 
-        const key = this.otpKey(staff.id);
+        const key = this.otpKey(type, account.id);
         const savedHash = await this.redis.get(key);
         // Urinishlar har bir kod uchun alohida sanaladi
         if (!savedHash || await this.redis.increment(`${key}:attempts:${savedHash}`, OTP_TTL_SECONDS) > OTP_MAX_ATTEMPTS) {
             throw invalid();
         }
-        if (!timingSafeEqual(Buffer.from(savedHash), Buffer.from(this.hashOtp(staff.id, code)))) {
+        if (!timingSafeEqual(Buffer.from(savedHash), Buffer.from(this.hashOtp(key, code)))) {
             throw invalid();
         }
         // Kod bir marta ishlaydi: ikki parallel so'rovdan faqat bittasi o'chira oladi
@@ -135,24 +162,50 @@ export class AuthService implements OnModuleInit {
             throw invalid();
         }
 
-        await this.prisma.staff.update({
-            where: { id: staff.id },
-            data: { password: await argon.hash(newPassword) },
-        });
+        await this.setPassword({ id: account.id, type }, newPassword);
         return { success: true, message: 'Password successfully updated' };
     }
 
-    private findActiveStaff(phone: string) {
-        return this.prisma.staff.findFirst({
-            where: {
-                phone,
-                status: 'active',
-                OR: [
-                    { role: 'superadmin' },
-                    { branch: { status: 'active', center: { status: 'active' } } },
-                ],
-            },
-        });
+    private async loginAs(type: AccountType, { phone, password }: LoginDto) {
+        const account = await this.findActive(type, phone);
+        await this.verifyPassword(account?.password, password);
+        return this.loginResult({ id: account!.id, type }, account!.role);
+    }
+
+    private findActive(type: AccountType, phone: string) {
+        const select = { id: true, email: true, password: true, role: true } as const;
+        return type === 'creator'
+            ? this.prisma.creators.findFirst({
+                where: { phone, status: 'active', center: { status: 'active' } },
+                select,
+            })
+            : this.prisma.staff.findFirst({
+                where: {
+                    phone,
+                    status: 'active',
+                    OR: [
+                        { role: 'superadmin' },
+                        { branch: { status: 'active', center: { status: 'active' } } },
+                    ],
+                },
+                select,
+            });
+    }
+
+    private findAccount({ id, type }: TokenPayload) {
+        const args = { where: { id }, select: { password: true, phone: true, email: true } } as const;
+        return type === 'creator'
+            ? this.prisma.creators.findUniqueOrThrow(args)
+            : this.prisma.staff.findUniqueOrThrow(args);
+    }
+
+    private async setPassword({ id, type }: TokenPayload, newPassword: string) {
+        const args = { where: { id }, data: { password: await argon.hash(newPassword) } };
+        if (type === 'creator') {
+            await this.prisma.creators.update(args);
+        } else {
+            await this.prisma.staff.update(args);
+        }
     }
 
     /** Hisob topilmasa ham hash tekshiriladi, shunda javob vaqti farq qilmaydi. */
@@ -172,21 +225,20 @@ export class AuthService implements OnModuleInit {
         };
     }
 
-    private otpKey(staffId: number) {
-        return `otp:${staffId}`;
+    private otpKey(type: AccountType, id: number) {
+        return `otp:${type}:${id}`;
     }
 
-    private async canSendOtp(staffId: number) {
-        const key = this.otpKey(staffId);
+    private async canSendOtp(key: string) {
         if (await this.redis.get(key)) {
             return false;
         }
         return await this.redis.increment(`${key}:hourly`, 3600) <= OTP_MAX_PER_HOUR;
     }
 
-    private hashOtp(staffId: number, code: string) {
+    private hashOtp(key: string, code: string) {
         return createHmac('sha256', this.config.getOrThrow<string>('SECRETKEY'))
-            .update(`${staffId}:${code}`)
+            .update(`${key}:${code}`)
             .digest('hex');
     }
 }

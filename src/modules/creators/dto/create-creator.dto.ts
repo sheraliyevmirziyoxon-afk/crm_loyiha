@@ -1,4 +1,5 @@
-import { Password, Text, UzPhone } from '../../../common/dto/validators.js';
+import { Email, GenderField, Password, Text, UzPhone } from '../../../common/dto/validators.js';
+import { Gender } from '../../../generated/prisma/enums.js';
 
 export class CreateCreatorDto {
     @Text(100, 3)
@@ -6,6 +7,12 @@ export class CreateCreatorDto {
 
     @UzPhone()
     phone: string;
+
+    @Email()
+    email: string;
+
+    @GenderField()
+    gender: Gender;
 
     @Password()
     password: string;

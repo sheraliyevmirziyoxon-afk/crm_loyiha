@@ -26,6 +26,12 @@ Swagger: <http://localhost:3000/swagger>. API manzillari `/api/v1` bilan boshlan
 
 Creator `/auth/login/creator`, qolganlar `/auth/login` orqali kiradi.
 
+## Profil va parol
+
+- Odam yaratilganda email va jins majburiy.
+- `PATCH /auth/me`: hamma rol o'z ismi, telefoni, emaili, jinsi va rasmini shu yerdan o'zgartiradi. Faqat yuborilgan maydon o'zgaradi. Telefon yoki email almashsa, `currentPassword` kerak.
+- Parol unutilsa: `POST /auth/send/otp` kodni emailga yuboradi, `PATCH /auth/forget/password` yangi parolni o'rnatadi. Creator ikkalasida ham `"type": "creator"` yuboradi.
+
 ## Umumiy qoidalar
 
 - Birinchi `DELETE` yozuvni arxivga oladi (`inactive`), `PATCH .../restore` uni qaytaradi. Arxiv: `?status=inactive`.

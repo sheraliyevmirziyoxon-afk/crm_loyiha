@@ -44,8 +44,8 @@ export class StaffController {
         return this.staffService.findOne(branchId, id, user);
     }
 
-    /** Admin faqat o'z ma'lumotini o'zgartira oladi. */
-    @Auth(Roles.admin, Roles.creator)
+    /** Admin o'z ma'lumotini PATCH /auth/me orqali o'zgartiradi. */
+    @Auth(Roles.creator)
     @PhotoUpload()
     @Put(':branchId/:id')
     update(

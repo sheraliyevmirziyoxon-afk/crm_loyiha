@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import argon from 'argon2';
 import { isEmail, isPhoneNumber, length } from 'class-validator';
 import { normalizePhone } from '../../common/dto/validators.js';
+import { Gender } from '../../generated/prisma/enums.js';
 import { PrismaService } from '../database/prisma.service.js';
 
 /** Superadmin yo'q bo'lsa, uni .env dagi ma'lumotlar bilan yaratadi. */
@@ -30,6 +31,10 @@ export class UserSeeder implements OnModuleInit {
             return;
         }
 
+        const gender = this.config.get<Gender>('SUPERADMIN_GENDER') || undefined;
+        if (gender && !(gender in Gender)) {
+            throw new Error('Check .env: SUPERADMIN_GENDER must be male or female');
+        }
         const normalizedPhone = normalizePhone(phone) as string;
         // Login shu qoidalarni talab qiladi: noto'g'ri qiymat bilan yaratilgan superadmin tizimga kira olmaydi
         if (!isPhoneNumber(normalizedPhone, 'UZ') || !isEmail(email) || !length(password, 8, 64)) {
@@ -42,6 +47,7 @@ export class UserSeeder implements OnModuleInit {
                 phone: normalizedPhone,
                 email: email.toLowerCase(),
                 password: await argon.hash(password),
+                gender,
                 role: 'superadmin',
                 birthdate: new Date('2000-01-01'),
             },
