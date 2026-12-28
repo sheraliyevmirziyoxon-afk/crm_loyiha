@@ -9,6 +9,7 @@ import { RedisService } from '../src/common/redis/redis.service.js';
 import { UPLOADS_DIR } from '../src/common/upload/photo-upload.js';
 import { configureApp } from '../src/configure-app.js';
 import { PrismaService } from '../src/core/database/prisma.service.js';
+import { AuthService } from '../src/modules/auth/auth.service.js';
 
 const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
 const PASSWORD = 'password1';
@@ -281,6 +282,52 @@ describe('profil', () => {
         expect(existsSync(join(UPLOADS_DIR, body.data.photo))).toBe(true);
         const { removePhoto } = await import('../src/common/upload/photo-upload.js');
         await removePhoto(body.data.photo);
+    });
+
+    it("parallel almashtirilgan emailni eski qiymat bilan parolsiz qaytarib bo'lmaydi", async () => {
+        const c = await makeCenter(superadmin);
+        let stale: Promise<request.Response> | undefined;
+        await prisma.$transaction(async (tx) => {
+            await tx.creators.updateMany({ where: { center_id: c.centerId }, data: { email: 'yangi@example.com' } });
+            stale = call('patch', '/auth/me', c.creator, { email: 'creator@example.com' }).then((res) => res);
+            await new Promise((resolve) => setTimeout(resolve, 500));
+        });
+        expect((await stale!).status).toBe(400);
+        expect(await prisma.creators.findFirst({ where: { center_id: c.centerId } })).toMatchObject({ email: 'yangi@example.com' });
+    });
+
+    it('creator va xodim rasmni birga almashtirsa ham bitta fayl qoladi', async () => {
+        const c = await makeCenter(superadmin);
+        const upload = (method: Method, path: string, token: string) =>
+            call(method, path, token).attach('photo', PNG, { filename: 'x.png', contentType: 'image/png' }).expect(200);
+        const before = readdirSync(UPLOADS_DIR).length;
+        for (let i = 0; i < 8; i++) {
+            await Promise.all([
+                upload('patch', '/auth/me', c.admin),
+                upload('put', `/staff/${c.branchId}/${c.adminId}`, c.creator),
+                upload('patch', '/auth/me', c.admin),
+            ]);
+        }
+        const count = readdirSync(UPLOADS_DIR).length;
+        const { body } = await call('get', '/auth/me', c.admin).expect(200);
+        const exists = existsSync(join(UPLOADS_DIR, body.data.photo));
+        const { removePhoto } = await import('../src/common/upload/photo-upload.js');
+        await removePhoto(body.data.photo);
+        expect(exists).toBe(true);
+        expect(count).toBe(before + 1);
+    });
+
+    it("saqlangandan keyin profilni qayta o'qish shart emas: rasm yo'qolmaydi", async () => {
+        const c = await makeCenter(superadmin);
+        const spy = vi.spyOn(app.get(AuthService), 'me').mockRejectedValue(new Error('down'));
+        const res = await call('patch', '/auth/me', c.creator).attach('photo', PNG, { filename: 'x.png', contentType: 'image/png' });
+        spy.mockRestore();
+        const { photo } = await prisma.creators.findFirstOrThrow({ where: { center_id: c.centerId } });
+        const exists = existsSync(join(UPLOADS_DIR, photo!));
+        const { removePhoto } = await import('../src/common/upload/photo-upload.js');
+        await removePhoto(photo);
+        expect(res.status).toBe(200);
+        expect(exists).toBe(true);
     });
 
     it('email va jins yaratishda majburiy', async () => {

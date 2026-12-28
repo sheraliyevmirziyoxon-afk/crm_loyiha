@@ -85,6 +85,8 @@ export class StaffService {
 
         const { data, oldPhoto } = await this.prisma.$transaction(async (tx) => {
             await this.branchAccess.lockAndAssert(tx, user, branchId, payload.branch_id ?? branchId);
+            // Profil (PATCH /auth/me) filialni qulflamaydi, shuning uchun almashtirilayotgan rasm qator qulfi bilan o'qiladi
+            await tx.$queryRaw`SELECT id FROM "Staff" WHERE id = ${id} FOR UPDATE`;
             const current = await this.getByStatus(tx, branchId, id, 'active');
             const data = await tx.staff.update({
                 where: { id },

@@ -16,4 +16,9 @@ const { rows } = await db.queryRaw({
     argTypes: [{ scalarType: 'string', arity: 'scalar' }],
 });
 await db.dispose();
-console.log(rows[0] ? `Tayyor. Login telefoni: ${rows[0][0]}` : 'Superadmin topilmadi');
+if (rows[0]) {
+    console.log(`Tayyor. Login telefoni: ${rows[0][0]}`);
+} else {
+    console.error('Superadmin topilmadi');
+    process.exitCode = 1;
+}

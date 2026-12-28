@@ -44,35 +44,11 @@ export class AuthService implements OnModuleInit {
     }
 
     async me(user: AuthUser) {
-        const data = user.type === 'creator'
-            ? await this.prisma.creators.findUniqueOrThrow({
-                where: { id: user.id },
-                select: {
-                    id: true, fullname: true, phone: true, email: true, gender: true, photo: true, role: true, created_at: true,
-                    center: { select: { id: true, name: true } },
-                },
-            })
-            : await this.prisma.staff.findUniqueOrThrow({
-                where: { id: user.id },
-                select: {
-                    id: true, fullname: true, phone: true, email: true, gender: true, photo: true, birthdate: true, role: true, created_at: true,
-                    branch: { select: { id: true, name: true, center: { select: { id: true, name: true } } } },
-                },
-            });
-        return { success: true, data };
+        return { success: true, data: await this.loadProfile(this.prisma, user) };
     }
 
     async updateMe({ currentPassword, ...profile }: UpdateProfileDto, user: AuthUser, photo?: string) {
-        // Telefon - login, email esa parolni tiklash yo'li: o'g'irlangan token bilan hisobni egallab bo'lmasin
-        if (profile.phone !== undefined || profile.email !== undefined) {
-            const { password, phone, email } = await this.findAccount(user);
-            const changed = (profile.phone !== undefined && profile.phone !== phone)
-                || (profile.email !== undefined && profile.email !== email);
-            if (changed && !(currentPassword && await argon.verify(password, currentPassword))) {
-                throw new BadRequestException('Current password is required to change phone or email');
-            }
-        }
-
+        const where = { id: user.id };
         const data = {
             fullname: profile.fullname,
             phone: profile.phone,
@@ -81,21 +57,29 @@ export class AuthService implements OnModuleInit {
             photo,
         };
         const table = Prisma.raw(user.type === 'creator' ? '"Creators"' : '"Staff"');
-        const oldPhoto = await this.prisma.$transaction(async (tx) => {
-            // Qulf: ikki parallel so'rovda almashtirilgan rasmlarning hech biri diskda qolib ketmaydi
-            const [current] = await tx.$queryRaw<{ photo: string | null }[]>`SELECT photo FROM ${table} WHERE id = ${user.id} FOR UPDATE`;
-            const where = { id: user.id };
+
+        const { updated, oldPhoto } = await this.prisma.$transaction(async (tx) => {
+            // Qulf: parallel so'rov o'zgartirgan qiymat eskisi bilan solishtirilmaydi, rasmi ham diskda qolib ketmaydi
+            const [current] = await tx.$queryRaw<{ phone: string; email: string | null; photo: string | null; password: string }[]>`
+                SELECT phone, email, photo, password FROM ${table} WHERE id = ${user.id} FOR UPDATE`;
+            // Telefon - login, email esa parolni tiklash yo'li: o'g'irlangan token bilan hisobni egallab bo'lmasin
+            const changed = (profile.phone !== undefined && profile.phone !== current.phone)
+                || (profile.email !== undefined && profile.email !== current.email);
+            if (changed && !(currentPassword && await argon.verify(current.password, currentPassword))) {
+                throw new BadRequestException('Current password is required to change phone or email');
+            }
             if (user.type === 'creator') {
                 await tx.creators.update({ where, data });
             } else {
                 await tx.staff.update({ where, data });
             }
-            return current.photo;
+            // Shu yerda o'qiladi: saqlangandan keyingi xato yangi rasmni o'chirtirib yuborardi
+            return { updated: await this.loadProfile(tx, user), oldPhoto: current.photo };
         });
         if (photo) {
             await removePhoto(oldPhoto);
         }
-        return { ...(await this.me(user)), message: 'Profile updated' };
+        return { success: true, message: 'Profile updated', data: updated };
     }
 
     async changePassword({ oldPassword, newPassword }: ChangePasswordDto, user: AuthUser) {
@@ -192,8 +176,26 @@ export class AuthService implements OnModuleInit {
             });
     }
 
+    private loadProfile(db: Prisma.TransactionClient, { id, type }: TokenPayload) {
+        return type === 'creator'
+            ? db.creators.findUniqueOrThrow({
+                where: { id },
+                select: {
+                    id: true, fullname: true, phone: true, email: true, gender: true, photo: true, role: true, created_at: true,
+                    center: { select: { id: true, name: true } },
+                },
+            })
+            : db.staff.findUniqueOrThrow({
+                where: { id },
+                select: {
+                    id: true, fullname: true, phone: true, email: true, gender: true, photo: true, birthdate: true, role: true, created_at: true,
+                    branch: { select: { id: true, name: true, center: { select: { id: true, name: true } } } },
+                },
+            });
+    }
+
     private findAccount({ id, type }: TokenPayload) {
-        const args = { where: { id }, select: { password: true, phone: true, email: true } } as const;
+        const args = { where: { id }, select: { password: true } } as const;
         return type === 'creator'
             ? this.prisma.creators.findUniqueOrThrow(args)
             : this.prisma.staff.findUniqueOrThrow(args);
