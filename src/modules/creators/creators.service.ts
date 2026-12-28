@@ -12,6 +12,9 @@ const creatorSelect = {
     id: true,
     fullname: true,
     phone: true,
+    email: true,
+    gender: true,
+    photo: true,
     status: true,
     center: { select: { id: true, name: true } },
     created_at: true,
@@ -23,7 +26,7 @@ export class CreatorsService {
     constructor(private prisma: PrismaService) { }
 
     async findAll(query: ListQueryDto) {
-        const where = { status: query.status, ...searchWhere(query.search, 'fullname', 'phone') };
+        const where = { status: query.status, ...searchWhere(query.search, 'fullname', 'phone', 'email') };
         const [data, total] = await Promise.all([
             this.prisma.creators.findMany({ where, select: creatorSelect, ...pageArgs(query) }),
             this.prisma.creators.count({ where }),

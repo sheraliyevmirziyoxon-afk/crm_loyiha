@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsEnum, IsOptional } from 'class-validator';
-import { Birthdate, Email, Id, IdList, Password, Text, UzPhone } from '../../../common/dto/validators.js';
+import { IsOptional } from 'class-validator';
+import { Birthdate, Email, GenderField, Id, IdList, Password, Text, UzPhone } from '../../../common/dto/validators.js';
 import { Gender } from '../../../generated/prisma/enums.js';
 
 export class CreateTeacherDto {
@@ -16,8 +16,7 @@ export class CreateTeacherDto {
     @Birthdate()
     birthdate: string;
 
-    @ApiProperty({ enum: Gender })
-    @IsEnum(Gender)
+    @GenderField()
     gender: Gender;
 
     @Password()

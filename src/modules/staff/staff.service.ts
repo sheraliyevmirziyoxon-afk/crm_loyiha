@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import argon from 'argon2';
 import type { AuthUser } from '../../common/auth/auth-user.js';
 import { BranchAccessService } from '../../common/branch-access/branch-access.service.js';
@@ -18,6 +18,7 @@ const staffSelect = {
     email: true,
     photo: true,
     birthdate: true,
+    gender: true,
     status: true,
     branch: { select: { id: true, name: true } },
     created_at: true,
@@ -67,6 +68,7 @@ export class StaffService {
                     role: payload.role,
                     phone: payload.phone,
                     email: payload.email,
+                    gender: payload.gender,
                     branch_id: payload.branch_id,
                     birthdate: new Date(payload.birthdate),
                     password,
@@ -79,13 +81,12 @@ export class StaffService {
     }
 
     async update(branchId: number, id: number, payload: UpdateStaffDto, user: AuthUser, photo?: string) {
-        if (user.type === 'staff' && user.id !== id) {
-            throw new ForbiddenException('You can only update your own data');
-        }
         const password = payload.password && await argon.hash(payload.password);
 
         const { data, oldPhoto } = await this.prisma.$transaction(async (tx) => {
             await this.branchAccess.lockAndAssert(tx, user, branchId, payload.branch_id ?? branchId);
+            // Profil (PATCH /auth/me) filialni qulflamaydi, shuning uchun almashtirilayotgan rasm qator qulfi bilan o'qiladi
+            await tx.$queryRaw`SELECT id FROM "Staff" WHERE id = ${id} FOR UPDATE`;
             const current = await this.getByStatus(tx, branchId, id, 'active');
             const data = await tx.staff.update({
                 where: { id },
@@ -94,6 +95,7 @@ export class StaffService {
                     role: payload.role,
                     phone: payload.phone,
                     email: payload.email,
+                    gender: payload.gender,
                     branch_id: payload.branch_id,
                     birthdate: payload.birthdate && new Date(payload.birthdate),
                     password,

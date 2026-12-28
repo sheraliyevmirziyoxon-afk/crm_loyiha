@@ -1,7 +1,8 @@
 import { applyDecorators } from '@nestjs/common';
 import { ApiProperty } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { ArrayMaxSize, ArrayUnique, IsArray, IsEmail, IsInt, IsNotEmpty, IsPhoneNumber, IsPositive, IsString, Max, MaxLength, MinLength, ValidateBy } from 'class-validator';
+import { ArrayMaxSize, ArrayUnique, IsArray, IsEmail, IsEnum, IsInt, IsNotEmpty, IsPhoneNumber, IsPositive, IsString, Max, MaxLength, MinLength, ValidateBy } from 'class-validator';
+import { Gender } from '../../generated/prisma/enums.js';
 
 const MAX_INT = 2_147_483_647;
 
@@ -45,6 +46,8 @@ export const Email = () =>
         Transform(({ value }) => (typeof value === 'string' ? value.trim().toLowerCase() : value)),
         IsEmail(),
     );
+
+export const GenderField = () => applyDecorators(ApiProperty({ enum: Gender }), IsEnum(Gender));
 
 export const Password = () =>
     applyDecorators(ApiProperty({ minLength: 8 }), IsString(), MinLength(8), MaxLength(64));
